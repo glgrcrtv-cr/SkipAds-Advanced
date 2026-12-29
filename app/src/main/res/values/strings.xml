@@ -1,3 +1,50 @@
 <resources>
     <string name="app_name">SkipAds</string>
+    <string name="accessibility_service_label">SkipAds Auto-Skip</string>
+    <string name="accessibility_service_description">Detecta botones de omitir y tarjetas patrocinadas en las apps seleccionadas para saltar publicidad automáticamente mediante gestos o Shizuku.</string>
+
+    <string name="nav_status">Estado</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_filters">Filtros</string>
+    <string name="nav_settings">Ajustes</string>
+
+    <string name="status_title">SkipAds Advanced</string>
+    <string name="status_subtitle">Motor Kotlin · Reglas &amp; Auto-Touch</string>
+    <string name="status_engine_active">Motor activo</string>
+    <string name="status_engine_inactive">Requiere permisos</string>
+    <string name="status_accessibility">Servicio de accesibilidad</string>
+    <string name="status_accessibility_active">Conectado y escuchando eventos</string>
+    <string name="status_accessibility_inactive">Actívalo para detectar y omitir anuncios</string>
+    <string name="status_shizuku">Shizuku Binder</string>
+    <string name="status_shizuku_ready">Autorizado · Inyección directa</string>
+    <string name="status_shizuku_need_perm">Detectado · Falta autorización</string>
+    <string name="status_shizuku_unavailable">No detectado · Usará Accesibilidad</string>
+    <string name="action_enable_accessibility">Abrir ajustes</string>
+    <string name="action_authorize_shizuku">Autorizar</string>
+    <string name="action_refresh">Actualizar</string>
+    <string name="touch_mode_title">Motor de auto-touch</string>
+    <string name="recent_activity">Actividad reciente</string>
+    <string name="recent_activity_empty">Aún no se ha omitido ningún anuncio. Activa el servicio y abre Facebook, Instagram, YouTube o Discover.</string>
+
+    <string name="apps_title">Apps optimizadas</string>
+    <string name="apps_subtitle">Presets de detección y salto inteligente</string>
+    <string name="legacy_json_title">Reglas JSON (formato clásico)</string>
+    <string name="legacy_json_import">Importar JSON</string>
+
+    <string name="filters_title">Filtros AdGuard / uBlock</string>
+    <string name="filters_subtitle">Reglas genéricas, excepciones @@ y Regex</string>
+    <string name="filters_import">Importar lista</string>
+    <string name="filters_load_pack">Cargar pack base</string>
+    <string name="filters_add_hint">Ej: /Patrocinado|Sponsored/i$app=com.instagram.android</string>
+    <string name="filters_add_button">Añadir regla</string>
+    <string name="filters_tester_title">Probador en vivo</string>
+    <string name="filters_tester_text_hint">Texto de pantalla (ej: Patrocinado)</string>
+    <string name="filters_tester_pkg_hint">Paquete (opcional)</string>
+    <string name="filters_empty">No hay filtros personalizados aún. Añade una regla regex o importa una lista .txt/.json.</string>
+
+    <string name="settings_title">Ajustes del motor</string>
+    <string name="settings_subtitle">Latencia, gestos y límites de seguridad</string>
+    <string name="settings_clear_logs">Limpiar registro</string>
+    <string name="settings_clear_filters">Eliminar filtros propios</string>
+    <string name="settings_reset_all">Restablecer ajustes</string>
 </resources>
