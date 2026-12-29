@@ -48,6 +48,10 @@ data class ParsedFilterRule(
     val pattern: String,
     val packages: Set<String> = emptySet(),
     val action: SkipAction = SkipAction.CLICK,
+    // True only when the rule text itself carried an explicit $action= modifier.
+    // When false, evaluateCandidate() may override `action` with the target
+    // app's preset default instead of silently forcing CLICK.
+    val actionExplicit: Boolean = false,
     val caseSensitive: Boolean = false,
     val isImportant: Boolean = false,
     val errorMessage: String? = null,
@@ -85,6 +89,7 @@ data class MatchResult(
     val ruleLabel: String = "",
     val source: String = "",
     val action: SkipAction = SkipAction.CLICK,
+    val actionExplicit: Boolean = false,
     val blockedByException: Boolean = false,
     val elapsedMicros: Long = 0L
 )

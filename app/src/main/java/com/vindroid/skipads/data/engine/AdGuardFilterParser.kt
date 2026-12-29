@@ -105,6 +105,7 @@ object AdGuardFilterParser {
                 pattern = domain,
                 packages = scopedPackages,
                 action = modifiers.action,
+                actionExplicit = modifiers.actionExplicit,
                 isImportant = modifiers.isImportant
             )
         }
@@ -134,6 +135,7 @@ object AdGuardFilterParser {
                     pattern = patternBody,
                     packages = scopedPackages,
                     action = modifiers.action,
+                actionExplicit = modifiers.actionExplicit,
                     caseSensitive = modifiers.caseSensitive && !inlineIgnoreCase,
                     isImportant = modifiers.isImportant,
                     compiledRegex = compiled
@@ -155,6 +157,7 @@ object AdGuardFilterParser {
             pattern = ruleBody,
             packages = scopedPackages,
             action = modifiers.action,
+                actionExplicit = modifiers.actionExplicit,
             caseSensitive = modifiers.caseSensitive,
             isImportant = modifiers.isImportant
         )
@@ -205,6 +208,7 @@ object AdGuardFilterParser {
                     ruleLabel = rule.raw,
                     source = if (rule.type == FilterRuleType.REGEX) "Filtro Regex" else "Filtro AdGuard",
                     action = rule.action,
+                    actionExplicit = rule.actionExplicit,
                     elapsedMicros = (System.nanoTime() - startNanos) / 1000L
                 )
             }
@@ -283,6 +287,7 @@ object AdGuardFilterParser {
     private data class Modifiers(
         val packages: Set<String> = emptySet(),
         val action: SkipAction = SkipAction.CLICK,
+        val actionExplicit: Boolean = false,
         val caseSensitive: Boolean = false,
         val isImportant: Boolean = false
     )
@@ -291,6 +296,7 @@ object AdGuardFilterParser {
         if (modStr.isBlank()) return Modifiers()
         val pkgs = mutableSetOf<String>()
         var action = SkipAction.CLICK
+        var actionExplicit = false
         var caseSensitive = false
         var important = false
 
@@ -304,6 +310,7 @@ object AdGuardFilterParser {
                 }
                 token.startsWith("action=", ignoreCase = true) -> {
                     action = SkipAction.fromId(token.substringAfter("="))
+                    actionExplicit = true
                 }
                 token.equals("match-case", ignoreCase = true) || token.equals("case", ignoreCase = true) -> {
                     caseSensitive = true
@@ -317,6 +324,7 @@ object AdGuardFilterParser {
         return Modifiers(
             packages = pkgs,
             action = action,
+            actionExplicit = actionExplicit,
             caseSensitive = caseSensitive,
             isImportant = important
         )

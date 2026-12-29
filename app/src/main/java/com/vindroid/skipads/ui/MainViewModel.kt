@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.text.TextUtils
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.vindroid.skipads.Constants
 import com.vindroid.skipads.data.engine.RuleRepository
 import com.vindroid.skipads.data.model.AppPreset
@@ -23,6 +24,7 @@ import com.vindroid.skipads.service.SkipAdsService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -117,6 +119,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .onFailure { error ->
                 _statusBanner.value = "Error al importar: ${error.message ?: "archivo inválido"}"
             }
+    }
+
+    fun importFromUrl(urlString: String) {
+        if (urlString.isBlank()) return
+        viewModelScope.launch {
+            repository.importFromUrl(urlString)
+                .onSuccess { message ->
+                    _statusBanner.value = message
+                    notifyServiceRulesUpdated()
+                }
+                .onFailure { error ->
+                    _statusBanner.value = "Error al importar desde URL: ${error.message ?: "fallo de red"}"
+                }
+        }
     }
 
     fun testRuleMatch(sampleText: String, packageName: String) {

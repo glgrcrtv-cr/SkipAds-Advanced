@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
@@ -67,6 +68,7 @@ fun FiltersScreen(
     onAddFilter: (String) -> Unit,
     onRemoveFilter: (String) -> Unit,
     onImportFilterList: () -> Unit,
+    onImportFromUrl: (String) -> Unit,
     onLoadStarterPack: () -> Unit,
     onTestRule: (String, String) -> Unit,
     modifier: Modifier = Modifier
@@ -74,6 +76,7 @@ fun FiltersScreen(
     var ruleInput by rememberSaveable { mutableStateOf("") }
     var testText by rememberSaveable { mutableStateOf("Patrocinado") }
     var testPackage by rememberSaveable { mutableStateOf("com.instagram.android") }
+    var urlInput by rememberSaveable { mutableStateOf("") }
 
     val quickTemplates = listOf(
         "Regex" to "/(patrocinado|sponsored)/i\$action=scroll",
@@ -147,6 +150,78 @@ fun FiltersScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+
+        // Import advanced regex/AdGuard blocklist from a URL (e.g. a GitHub raw file)
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, SlateBorder)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            tint = CyanShizuku,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Importar lista avanzada desde URL",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("filter_url_input"),
+                        label = { Text("URL https:// (raw.githubusercontent.com/...)") },
+                        placeholder = { Text("https://raw.githubusercontent.com/usuario/repo/main/lista.txt") },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
+                        singleLine = true,
+                        trailingIcon = {
+                            if (urlInput.isNotEmpty()) {
+                                IconButton(onClick = { urlInput = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Limpiar campo"
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            if (urlInput.isNotBlank()) {
+                                onImportFromUrl(urlInput.trim())
+                                urlInput = ""
+                            }
+                        },
+                        enabled = urlInput.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("import_url_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.UploadFile,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Importar desde URL")
+                    }
                 }
             }
         }

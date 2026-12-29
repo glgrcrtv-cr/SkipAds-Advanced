@@ -13,9 +13,11 @@ import com.vindroid.skipads.data.model.ParsedFilterRule
 import com.vindroid.skipads.data.model.SkipAction
 import com.vindroid.skipads.data.model.SkipEventLog
 import com.vindroid.skipads.data.model.TouchEngineMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -140,39 +142,81 @@ class RuleRepository private constructor(context: Context) {
     fun importFromUri(uri: Uri): Result<String> {
         return try {
             val content = readBoundedText(uri, MAX_IMPORT_BYTES)
-            val trimmed = content.trim()
-            if (trimmed.isEmpty()) {
-                return Result.failure(IllegalArgumentException("El archivo está vacío."))
-            }
-            if (trimmed.startsWith("[")) {
-                val parsedLegacy = parseLegacyJson(trimmed)
-                prefs.edit()
-                    .putString(KEY_LEGACY_JSON, trimmed)
-                    .putString(KEY_LAST_SOURCE, uri.lastPathSegment ?: "JSON")
-                    .apply()
-                _legacyRules.value = parsedLegacy
-                _lastConfigSource.value = uri.lastPathSegment ?: "JSON"
-                Result.success("Se importaron ${parsedLegacy.size} reglas JSON clásicas.")
-            } else {
-                val lines = content.lineSequence()
-                    .take(AdGuardFilterParser.MAX_RULES_LIMIT)
-                    .toList()
-                val parsed = AdGuardFilterParser.parseList(lines)
-                val validLines = parsed
-                    .filter { it.type != com.vindroid.skipads.data.model.FilterRuleType.INVALID }
-                    .map { it.raw }
-                val merged = (validLines + _customFilters.value.map { it.raw })
-                    .distinct()
-                    .take(AdGuardFilterParser.MAX_RULES_LIMIT)
-                saveCustomFilterLines(merged)
-                _lastConfigSource.value = uri.lastPathSegment ?: "Lista AdGuard"
-                prefs.edit().putString(KEY_LAST_SOURCE, _lastConfigSource.value).apply()
-                val invalidCount = parsed.count { it.type == com.vindroid.skipads.data.model.FilterRuleType.INVALID }
-                Result.success("Importadas ${validLines.size} reglas AdGuard/Regex ($invalidCount omitidas).")
-            }
+            mergeImportedContent(content, uri.lastPathSegment ?: "Lista AdGuard")
         } catch (e: Exception) {
             Log.e(TAG, "Error importing file", e)
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches a plain-text AdGuard/uBlock/Regex rule list (e.g. a raw.githubusercontent.com
+     * URL) over HTTPS and merges it with the existing custom filters, same as importFromUri.
+     * Runs on Dispatchers.IO; call from a coroutine (e.g. viewModelScope.launch).
+     */
+    suspend fun importFromUrl(urlString: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val trimmedUrl = urlString.trim()
+            val url = runCatching { java.net.URL(trimmedUrl) }.getOrNull()
+                ?: return@withContext Result.failure(IllegalArgumentException("URL inválida."))
+            if (!url.protocol.equals("https", ignoreCase = true)) {
+                return@withContext Result.failure(IllegalArgumentException("Solo se permiten URLs https://"))
+            }
+            val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "SkipAds-Advanced")
+                setRequestProperty("Accept", "text/plain, */*;q=0.8")
+            }
+            try {
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    return@withContext Result.failure(java.io.IOException("El servidor respondió HTTP $code"))
+                }
+                val content = readBoundedText(connection.inputStream, MAX_IMPORT_BYTES)
+                val label = url.host ?: trimmedUrl
+                mergeImportedContent(content, label)
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error importing from URL", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun mergeImportedContent(content: String, sourceLabel: String): Result<String> {
+        val trimmed = content.trim()
+        if (trimmed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("El contenido está vacío."))
+        }
+        return if (trimmed.startsWith("[")) {
+            val parsedLegacy = parseLegacyJson(trimmed)
+            prefs.edit()
+                .putString(KEY_LEGACY_JSON, trimmed)
+                .putString(KEY_LAST_SOURCE, sourceLabel)
+                .apply()
+            _legacyRules.value = parsedLegacy
+            _lastConfigSource.value = sourceLabel
+            Result.success("Se importaron ${parsedLegacy.size} reglas JSON clásicas.")
+        } else {
+            val lines = trimmed.lineSequence()
+                .take(AdGuardFilterParser.MAX_RULES_LIMIT)
+                .toList()
+            val parsed = AdGuardFilterParser.parseList(lines)
+            val validLines = parsed
+                .filter { it.type != com.vindroid.skipads.data.model.FilterRuleType.INVALID }
+                .map { it.raw }
+            val merged = (validLines + _customFilters.value.map { it.raw })
+                .distinct()
+                .take(AdGuardFilterParser.MAX_RULES_LIMIT)
+            saveCustomFilterLines(merged)
+            _lastConfigSource.value = sourceLabel
+            prefs.edit().putString(KEY_LAST_SOURCE, sourceLabel).apply()
+            val invalidCount = parsed.count { it.type == com.vindroid.skipads.data.model.FilterRuleType.INVALID }
+            Result.success("Importadas ${validLines.size} reglas AdGuard/Regex ($invalidCount omitidas) desde $sourceLabel.")
         }
     }
 
@@ -184,7 +228,21 @@ class RuleRepository private constructor(context: Context) {
 
         // 1. User AdGuard / uBlock / Regex filters (highest priority so @@ exceptions work everywhere)
         val filterMatch = AdGuardFilterParser.matchText(_customFilters.value, text, pkgLower)
-        if (filterMatch.blockedByException || filterMatch.matched) {
+        if (filterMatch.blockedByException) {
+            return filterMatch
+        }
+        if (filterMatch.matched) {
+            // A custom rule with no explicit $action= defaults to CLICK in the parser.
+            // That must not silently shadow a preset's SCROLL_NEXT (e.g. Facebook/Instagram
+            // Reels) just because the same text also matched a user hide/cosmetic rule.
+            if (!filterMatch.actionExplicit) {
+                val preset = _presets.value.firstOrNull { it.enabled && it.packageNames.contains(pkgLower) }
+                if (preset != null) {
+                    val isHideKeyword = text.contains("Ocultar", true) || text.contains("Hide", true)
+                    val resolvedAction = if (isHideKeyword) SkipAction.CLICK else preset.defaultAction
+                    return filterMatch.copy(action = resolvedAction)
+                }
+            }
             return filterMatch
         }
 
@@ -426,6 +484,14 @@ class RuleRepository private constructor(context: Context) {
     private fun readBoundedText(uri: Uri, maxBytes: Int): String {
         val stream = appContext.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("No se pudo abrir el archivo seleccionado.")
+        return readBoundedText(stream, maxBytes, "El archivo excede el límite permitido (2 MB).")
+    }
+
+    private fun readBoundedText(
+        stream: java.io.InputStream,
+        maxBytes: Int,
+        limitMessage: String = "El contenido excede el límite permitido (2 MB)."
+    ): String {
         stream.use { input ->
             BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
                 val sb = StringBuilder()
@@ -436,7 +502,7 @@ class RuleRepository private constructor(context: Context) {
                     if (read == -1) break
                     totalRead += read
                     if (totalRead > maxBytes) {
-                        throw IllegalArgumentException("El archivo excede el límite permitido (2 MB).")
+                        throw IllegalArgumentException(limitMessage)
                     }
                     sb.append(buffer, 0, read)
                 }

@@ -264,6 +264,7 @@ private fun SkipAdsApp(
                                 onImportFilterList = {
                                     onLaunchFilePicker(arrayOf("text/plain", "application/json", "text/*"))
                                 },
+                                onImportFromUrl = viewModel::importFromUrl,
                                 onLoadStarterPack = viewModel::loadStarterFilterPack,
                                 onTestRule = viewModel::testRuleMatch
                             )
