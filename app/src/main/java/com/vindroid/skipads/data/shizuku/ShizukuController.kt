@@ -173,41 +173,38 @@ object ShizukuController {
 
         val safeSteps = steps.coerceIn(3, 12)
         val safeDuration = durationMs.coerceIn(60L, 350L)
+        val stepDelay = (safeDuration / safeSteps).coerceAtLeast(1L)
         return runCatching {
             val (manager, method) = resolveInputManager() ?: return false
-            val downTime = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, startX, startY, 0).apply {
-                source = InputDevice.SOURCE_TOUCHSCREEN
-            }
-            try {
-                if (method.invoke(manager, down, INJECT_MODE_ASYNC) != true) return false
-            } finally {
-                down.recycle()
-            }
 
-            for (step in 1 until safeSteps) {
-                val progress = step.toFloat() / safeSteps.toFloat()
-                val curX = startX + (endX - startX) * progress
-                val curY = startY + (endY - startY) * progress
-                val eventTime = downTime + (safeDuration * progress).toLong()
-                val move = MotionEvent.obtain(downTime, eventTime, MotionEvent.ACTION_MOVE, curX, curY, 0).apply {
+            // Events carry real timestamps and are paced like `input swipe` does. Injecting the whole
+            // gesture in one burst with future timestamps gives the pager a zero-duration drag that
+            // many apps (Reels ViewPager) ignore instead of treating it as a fling.
+            fun inject(action: Int, x: Float, y: Float, downTime: Long): Boolean {
+                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0).apply {
                     source = InputDevice.SOURCE_TOUCHSCREEN
                 }
-                try {
-                    method.invoke(manager, move, INJECT_MODE_ASYNC)
+                return try {
+                    method.invoke(manager, event, INJECT_MODE_ASYNC) as? Boolean ?: false
                 } finally {
-                    move.recycle()
+                    event.recycle()
                 }
             }
 
-            val up = MotionEvent.obtain(downTime, downTime + safeDuration, MotionEvent.ACTION_UP, endX, endY, 0).apply {
-                source = InputDevice.SOURCE_TOUCHSCREEN
+            val downTime = SystemClock.uptimeMillis()
+            if (!inject(MotionEvent.ACTION_DOWN, startX, startY, downTime)) return false
+            for (step in 1 until safeSteps) {
+                Thread.sleep(stepDelay)
+                val progress = step.toFloat() / safeSteps.toFloat()
+                inject(
+                    MotionEvent.ACTION_MOVE,
+                    startX + (endX - startX) * progress,
+                    startY + (endY - startY) * progress,
+                    downTime
+                )
             }
-            try {
-                method.invoke(manager, up, INJECT_MODE_ASYNC) as? Boolean ?: false
-            } finally {
-                up.recycle()
-            }
+            Thread.sleep(stepDelay)
+            inject(MotionEvent.ACTION_UP, endX, endY, downTime)
         }.onFailure {
             Log.w(TAG, "Shizuku swipe injection failed, falling back: ${it.message}")
         }.getOrDefault(false)

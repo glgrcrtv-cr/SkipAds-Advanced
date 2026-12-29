@@ -2,6 +2,7 @@ package com.vindroid.skipads
 
 import android.content.Intent
 import android.net.Uri
+import android.net.VpnService
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -55,6 +56,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vindroid.skipads.data.shizuku.ShizukuController
+import com.vindroid.skipads.service.DnsFilterState
+import com.vindroid.skipads.service.DnsFilterVpnService
 import com.vindroid.skipads.ui.MainViewModel
 import com.vindroid.skipads.ui.screens.AppsScreen
 import com.vindroid.skipads.ui.screens.FiltersScreen
@@ -90,6 +93,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            DnsFilterVpnService.start(this)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -100,7 +111,8 @@ class MainActivity : ComponentActivity() {
                 SkipAdsApp(
                     viewModel = viewModel,
                     onOpenAccessibilitySettings = ::openAccessibilitySettings,
-                    onLaunchFilePicker = ::launchRuleFilePicker
+                    onLaunchFilePicker = ::launchRuleFilePicker,
+                    onToggleDns = ::toggleDnsFilter
                 )
             }
         }
@@ -119,6 +131,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun toggleDnsFilter(enable: Boolean) {
+        if (!enable) {
+            DnsFilterVpnService.stop(this)
+            return
+        }
+        val consent = VpnService.prepare(this)
+        if (consent != null) {
+            vpnPermissionLauncher.launch(consent)
+        } else {
+            DnsFilterVpnService.start(this)
+        }
+    }
+
     private fun launchRuleFilePicker(mimeTypes: Array<String>) {
         openDocumentLauncher.launch(mimeTypes)
     }
@@ -128,7 +153,8 @@ class MainActivity : ComponentActivity() {
 private fun SkipAdsApp(
     viewModel: MainViewModel,
     onOpenAccessibilitySettings: () -> Unit,
-    onLaunchFilePicker: (Array<String>) -> Unit
+    onLaunchFilePicker: (Array<String>) -> Unit,
+    onToggleDns: (Boolean) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.STATUS) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -146,6 +172,12 @@ private fun SkipAdsApp(
     val lastConfigSource by viewModel.lastConfigSource.collectAsStateWithLifecycle()
     val testResult by viewModel.testResult.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val dnsRunning by DnsFilterState.running.collectAsStateWithLifecycle()
+    val dnsRules by DnsFilterState.ruleCount.collectAsStateWithLifecycle()
+    val dnsQueries by DnsFilterState.queries.collectAsStateWithLifecycle()
+    val dnsBlocked by DnsFilterState.blocked.collectAsStateWithLifecycle()
+    val dnsRecent by DnsFilterState.recentBlocked.collectAsStateWithLifecycle()
+    val dnsError by DnsFilterState.error.collectAsStateWithLifecycle()
 
     LaunchedEffect(statusBanner) {
         val message = statusBanner ?: return@LaunchedEffect
@@ -265,6 +297,13 @@ private fun SkipAdsApp(
                                     onLaunchFilePicker(arrayOf("text/plain", "application/json", "text/*"))
                                 },
                                 onImportFromUrl = viewModel::importFromUrl,
+                                dnsRunning = dnsRunning,
+                                dnsRuleCount = dnsRules,
+                                dnsQueries = dnsQueries,
+                                dnsBlocked = dnsBlocked,
+                                dnsRecent = dnsRecent,
+                                dnsError = dnsError,
+                                onToggleDns = onToggleDns,
                                 onLoadStarterPack = viewModel::loadStarterFilterPack,
                                 onTestRule = viewModel::testRuleMatch
                             )

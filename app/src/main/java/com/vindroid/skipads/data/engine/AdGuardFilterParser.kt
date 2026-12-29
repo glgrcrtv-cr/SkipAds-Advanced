@@ -26,6 +26,9 @@ object AdGuardFilterParser {
         """\((?:[^()\\]|\\.)*\|(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d{2,})"""
     )
     private val DOMAIN_RULE_REGEX = Regex("""^\|\|([a-zA-Z0-9.*-]+)\^?$""")
+    private val HOSTS_LINE_REGEX = Regex("""^(?:0\.0\.0\.0|127\.0\.0\.1|::1?)\s+([A-Za-z0-9._-]+)(?:\s+#.*)?$""")
+    private val BARE_DOMAIN_REGEX = Regex("""^[a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9-]+)+$""")
+    private val HOSTS_IGNORED = setOf("localhost", "localhost.localdomain", "local", "broadcasthost", "ip6-localhost", "ip6-loopback", "0.0.0.0")
 
     fun parseList(rawLines: Collection<String>): List<ParsedFilterRule> {
         return rawLines
@@ -44,6 +47,15 @@ object AdGuardFilterParser {
         val trimmed = originalLine.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("!") || (trimmed.startsWith("#") && !trimmed.startsWith("##") && !trimmed.startsWith("#@#"))) {
             return ParsedFilterRule(raw = trimmed, type = FilterRuleType.COMMENT, pattern = "")
+        }
+
+        // hosts-file entry: "0.0.0.0 ads.example.com"
+        HOSTS_LINE_REGEX.matchEntire(trimmed)?.let { m ->
+            val host = m.groupValues[1].lowercase()
+            if (host in HOSTS_IGNORED || !BARE_DOMAIN_REGEX.matches(host)) {
+                return ParsedFilterRule(raw = trimmed, type = FilterRuleType.COMMENT, pattern = "")
+            }
+            return ParsedFilterRule(raw = trimmed, type = FilterRuleType.NETWORK_DOMAIN, pattern = host)
         }
 
         var working = trimmed
@@ -102,11 +114,23 @@ object AdGuardFilterParser {
             return ParsedFilterRule(
                 raw = trimmed,
                 type = FilterRuleType.NETWORK_DOMAIN,
-                pattern = domain,
+                pattern = domain.lowercase(),
                 packages = scopedPackages,
                 action = modifiers.action,
                 actionExplicit = modifiers.actionExplicit,
-                isImportant = modifiers.isImportant
+                isImportant = modifiers.isImportant,
+                networkAllow = isException
+            )
+        }
+
+        // Bare host name ("ads.example.com" or "@@ads.example.com") is a DNS rule, not UI text.
+        if (scopedPackages.isEmpty() && BARE_DOMAIN_REGEX.matches(ruleBody)) {
+            return ParsedFilterRule(
+                raw = trimmed,
+                type = FilterRuleType.NETWORK_DOMAIN,
+                pattern = ruleBody.lowercase(),
+                isImportant = modifiers.isImportant,
+                networkAllow = isException
             )
         }
 
@@ -138,7 +162,8 @@ object AdGuardFilterParser {
                 actionExplicit = modifiers.actionExplicit,
                     caseSensitive = modifiers.caseSensitive && !inlineIgnoreCase,
                     isImportant = modifiers.isImportant,
-                    compiledRegex = compiled
+                    compiledRegex = compiled,
+                    dnsScope = modifiers.dns
                 )
             } catch (e: PatternSyntaxException) {
                 ParsedFilterRule(
@@ -289,7 +314,8 @@ object AdGuardFilterParser {
         val action: SkipAction = SkipAction.CLICK,
         val actionExplicit: Boolean = false,
         val caseSensitive: Boolean = false,
-        val isImportant: Boolean = false
+        val isImportant: Boolean = false,
+        val dns: Boolean = false
     )
 
     private fun parseModifiers(modStr: String): Modifiers {
@@ -299,6 +325,7 @@ object AdGuardFilterParser {
         var actionExplicit = false
         var caseSensitive = false
         var important = false
+        var dns = false
 
         modStr.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { token ->
             when {
@@ -318,6 +345,9 @@ object AdGuardFilterParser {
                 token.equals("important", ignoreCase = true) -> {
                     important = true
                 }
+                token.equals("dns", ignoreCase = true) -> {
+                    dns = true
+                }
             }
         }
 
@@ -326,7 +356,8 @@ object AdGuardFilterParser {
             action = action,
             actionExplicit = actionExplicit,
             caseSensitive = caseSensitive,
-            isImportant = important
+            isImportant = important,
+            dns = dns
         )
     }
 

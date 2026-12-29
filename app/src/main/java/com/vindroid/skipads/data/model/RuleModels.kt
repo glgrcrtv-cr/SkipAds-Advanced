@@ -55,7 +55,11 @@ data class ParsedFilterRule(
     val caseSensitive: Boolean = false,
     val isImportant: Boolean = false,
     val errorMessage: String? = null,
-    val compiledRegex: Regex? = null
+    val compiledRegex: Regex? = null,
+    // NETWORK_DOMAIN only: true for @@||domain^ (allow-list entry for the DNS filter).
+    val networkAllow: Boolean = false,
+    // REGEX only: true when the rule carries the $dns modifier (apply to DNS host names).
+    val dnsScope: Boolean = false
 ) {
     val isActiveUiRule: Boolean
         get() = type == FilterRuleType.TEXT || type == FilterRuleType.REGEX || type == FilterRuleType.EXCEPTION

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
@@ -35,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -69,6 +71,13 @@ fun FiltersScreen(
     onRemoveFilter: (String) -> Unit,
     onImportFilterList: () -> Unit,
     onImportFromUrl: (String) -> Unit,
+    dnsRunning: Boolean,
+    dnsRuleCount: Int,
+    dnsQueries: Int,
+    dnsBlocked: Int,
+    dnsRecent: List<String>,
+    dnsError: String?,
+    onToggleDns: (Boolean) -> Unit,
     onLoadStarterPack: () -> Unit,
     onTestRule: (String, String) -> Unit,
     modifier: Modifier = Modifier
@@ -149,6 +158,73 @@ fun FiltersScreen(
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Local DNS filter (VpnService): enforces ||domain^, hosts lines and $dns / dotted regex rules
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, SlateBorder)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = CyanShizuku,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Filtro DNS local (VPN)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = dnsRunning,
+                            onCheckedChange = onToggleDns,
+                            modifier = Modifier.testTag("dns_filter_switch")
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (dnsRunning) {
+                            "Activo: $dnsRuleCount reglas de dominio/regex, $dnsQueries consultas, $dnsBlocked bloqueadas."
+                        } else {
+                            "Apagado. Bloquea dominios de tus listas (||dominio^, hosts, regex con \\. o \$dns) respondiendo NXDOMAIN. Solo el DNS pasa por la VPN."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (dnsError != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = dnsError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (dnsRecent.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = dnsRecent.take(8).joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Desactiva «DNS privado» en Ajustes del sistema, o Android lo usará en lugar de este filtro.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

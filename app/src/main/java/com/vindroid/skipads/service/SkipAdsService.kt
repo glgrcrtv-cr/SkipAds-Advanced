@@ -33,6 +33,7 @@ class SkipAdsService : AccessibilityService() {
 
     private val lastActionByPackage = ConcurrentHashMap<String, Long>()
     private val lastScanByPackage = ConcurrentHashMap<String, Long>()
+    private val pendingTrailingScan = ConcurrentHashMap<String, Boolean>()
 
     private val ruleReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -63,11 +64,12 @@ class SkipAdsService : AccessibilityService() {
         val settings = repository.settings.value
         val now = System.currentTimeMillis()
         val lastScan = lastScanByPackage[pkgName] ?: 0L
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastScan < settings.retryDelayMs) {
-            return
-        }
         val lastAction = lastActionByPackage[pkgName] ?: 0L
         if (now - lastAction < settings.cooldownMs) {
+            return
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastScan < settings.retryDelayMs) {
+            scheduleTrailingScan(pkgName, event.className?.toString().orEmpty(), settings.retryDelayMs)
             return
         }
 
@@ -97,14 +99,36 @@ class SkipAdsService : AccessibilityService() {
         }
     }
 
+    // The last content-changed event of a burst used to be dropped by the throttle, so an ad that
+    // finished rendering inside the throttle window was never scanned. Re-scan once after the window.
+    private fun scheduleTrailingScan(pkgName: String, className: String, delayMs: Long) {
+        if (pendingTrailingScan.putIfAbsent(pkgName, true) != null) return
+        serviceScope.launch {
+            delay(delayMs.coerceIn(80L, 600L) + 40L)
+            pendingTrailingScan.remove(pkgName)
+            val settings = repository.settings.value
+            if (System.currentTimeMillis() - (lastActionByPackage[pkgName] ?: 0L) < settings.cooldownMs) return@launch
+            val root = rootInActiveWindow ?: return@launch
+            if (root.packageName?.toString()?.lowercase() != pkgName) return@launch
+            lastScanByPackage[pkgName] = System.currentTimeMillis()
+            scanAndExecute(root, pkgName, className)
+        }
+    }
+
     private fun scanAndExecute(root: AccessibilityNodeInfo, pkgName: String, className: String): Boolean {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var inspected = 0
+        var candidates = 0
+        val deadline = System.nanoTime() + SCAN_BUDGET_NANOS
 
-        while (queue.isNotEmpty() && inspected < MAX_NODES_PER_SCAN) {
+        while (queue.isNotEmpty() && inspected < MAX_NODES_PER_SCAN && System.nanoTime() < deadline) {
             val node = queue.removeFirst()
             inspected++
+
+            // Skip off-screen subtrees (e.g. the next/previous Reel in the pager) so only the
+            // ad currently on screen can trigger an action.
+            if (!node.isVisibleToUser) continue
 
             val text = node.text?.toString()?.trim().orEmpty()
             val desc = node.contentDescription?.toString()?.trim().orEmpty()
@@ -115,9 +139,11 @@ class SkipAdsService : AccessibilityService() {
             }
 
             if (candidate.length in 2..120) {
+                candidates++
                 val match = repository.evaluateCandidate(candidate, pkgName, className)
                 if (match.matched) {
                     val engineUsed = executeAction(node, match.action)
+                    Log.d(TAG, "match pkg=$pkgName text=\"$candidate\" action=${match.action} source=${match.source} engine=$engineUsed")
                     if (engineUsed != null) {
                         lastActionByPackage[pkgName] = System.currentTimeMillis()
                         repository.recordSkipEvent(
@@ -127,7 +153,6 @@ class SkipAdsService : AccessibilityService() {
                             action = match.action,
                             engineUsed = engineUsed
                         )
-                        Log.d(TAG, "Skipped ad in $pkgName via $engineUsed ($candidate)")
                         return true
                     }
                 }
@@ -136,11 +161,10 @@ class SkipAdsService : AccessibilityService() {
             val childCount = node.childCount
             for (i in 0 until childCount) {
                 val child = node.getChild(i)
-                if (child != null && queue.size < MAX_NODES_PER_SCAN) {
-                    queue.add(child)
-                }
+                if (child != null) queue.add(child)
             }
         }
+        Log.v(TAG, "scan pkg=$pkgName inspected=$inspected texts=$candidates left=${queue.size}")
         return false
     }
 
@@ -253,6 +277,7 @@ class SkipAdsService : AccessibilityService() {
 
     companion object {
         private const val TAG = "SkipAds.Service"
-        private const val MAX_NODES_PER_SCAN = 90
+        private const val MAX_NODES_PER_SCAN = 2500
+        private const val SCAN_BUDGET_NANOS = 150_000_000L
     }
 }
