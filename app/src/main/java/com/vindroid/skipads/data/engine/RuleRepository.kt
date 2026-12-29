@@ -94,6 +94,7 @@ class RuleRepository private constructor(context: Context) {
             .putLong(KEY_COOLDOWN, updated.cooldownMs)
             .putLong(KEY_GESTURE_DURATION, updated.gestureDurationMs)
             .putBoolean(KEY_SCROLL_SWIPE, updated.scrollSwipeEnabled)
+            .putBoolean(KEY_CLOSE_SEQUENCE, updated.closeSequenceEnabled)
             .apply()
     }
 
@@ -356,6 +357,7 @@ class RuleRepository private constructor(context: Context) {
             .putLong(KEY_COOLDOWN, defaults.cooldownMs)
             .putLong(KEY_GESTURE_DURATION, defaults.gestureDurationMs)
             .putBoolean(KEY_SCROLL_SWIPE, defaults.scrollSwipeEnabled)
+            .putBoolean(KEY_CLOSE_SEQUENCE, defaults.closeSequenceEnabled)
             .apply()
     }
 
@@ -435,7 +437,8 @@ class RuleRepository private constructor(context: Context) {
             maxRetries = prefs.getInt(KEY_MAX_RETRIES, 8),
             cooldownMs = prefs.getLong(KEY_COOLDOWN, 1200L),
             gestureDurationMs = prefs.getLong(KEY_GESTURE_DURATION, 110L),
-            scrollSwipeEnabled = prefs.getBoolean(KEY_SCROLL_SWIPE, true)
+            scrollSwipeEnabled = prefs.getBoolean(KEY_SCROLL_SWIPE, true),
+            closeSequenceEnabled = prefs.getBoolean(KEY_CLOSE_SEQUENCE, true)
         )
     }
 
@@ -523,6 +526,7 @@ class RuleRepository private constructor(context: Context) {
         private const val KEY_COOLDOWN = "cooldown_ms_v2"
         private const val KEY_GESTURE_DURATION = "gesture_duration_ms_v2"
         private const val KEY_SCROLL_SWIPE = "scroll_swipe_v2"
+        private const val KEY_CLOSE_SEQUENCE = "close_sequence_v1"
         private const val KEY_TOTAL_SKIPS = "total_skips_v2"
         private const val KEY_LOGS_JSON = "logs_json_v2"
         private const val KEY_LAST_SOURCE = "last_source_v2"

@@ -27,8 +27,8 @@ object BuiltInPresets {
             id = ID_INSTAGRAM,
             displayName = "Instagram",
             packageNames = setOf("com.instagram.android"),
-            description = "Detecta publicaciones y Reels patrocinados para deslizar automáticamente al siguiente.",
-            defaultAction = SkipAction.SCROLL_NEXT,
+            description = "Detecta publicaciones y Reels patrocinados y los cierra con la secuencia de toques (menú, Ocultar anuncio, motivo); si falla, desliza.",
+            defaultAction = SkipAction.CLOSE_AD,
             keywords = listOf("Publicidad", "Patrocinado", "Sponsored", "Promoción"),
             regexPatterns = listOf(
                 """^(publicidad|patrocinado|sponsored)$""",
@@ -40,8 +40,8 @@ object BuiltInPresets {
             id = ID_FACEBOOK,
             displayName = "Facebook",
             packageNames = setOf("com.facebook.katana", "com.facebook.lite"),
-            description = "Salta tarjetas de Publicidad / Sponsored y permite ocultar anuncios en el feed.",
-            defaultAction = SkipAction.SCROLL_NEXT,
+            description = "Cierra tarjetas de Publicidad / Sponsored con la secuencia de toques (menú, Ocultar anuncio, motivo); si falla, desliza.",
+            defaultAction = SkipAction.CLOSE_AD,
             keywords = listOf("Publicidad", "Patrocinado", "Sponsored", "Ocultar anuncio", "Hide ad"),
             regexPatterns = listOf(
                 """^(publicidad|patrocinado|sponsored)$""",
@@ -54,7 +54,7 @@ object BuiltInPresets {
             displayName = "Google Discover",
             packageNames = setOf("com.google.android.googlequicksearchbox"),
             description = "Identifica tarjetas de anuncio/patrocinadas en el feed de Discover y avanza al contenido.",
-            defaultAction = SkipAction.SCROLL_NEXT,
+            defaultAction = SkipAction.CLOSE_AD,
             keywords = listOf("Patrocinado", "Sponsored", "Anuncio", "Promoted"),
             regexPatterns = listOf(
                 """^(anuncio|patrocinado|sponsored|promoted)$"""

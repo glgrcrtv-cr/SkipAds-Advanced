@@ -556,7 +556,7 @@ private fun SkipLogItem(log: SkipEventLog) {
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
-                imageVector = if (log.action == SkipAction.SCROLL_NEXT) Icons.Rounded.SwipeUp else Icons.Rounded.TouchApp,
+                imageVector = if (log.action == SkipAction.SCROLL_NEXT || log.action == SkipAction.CLOSE_AD) Icons.Rounded.SwipeUp else Icons.Rounded.TouchApp,
                 contentDescription = log.action.label,
                 tint = EmeraldPulse,
                 modifier = Modifier.size(20.dp)

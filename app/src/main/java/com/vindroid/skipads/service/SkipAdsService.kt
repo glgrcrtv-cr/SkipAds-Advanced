@@ -9,11 +9,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import com.vindroid.skipads.Constants
+import com.vindroid.skipads.data.engine.AdCloseSequence
 import com.vindroid.skipads.data.engine.RuleRepository
 import com.vindroid.skipads.data.model.SkipAction
 import com.vindroid.skipads.data.model.TouchEngineMode
@@ -34,6 +36,8 @@ class SkipAdsService : AccessibilityService() {
     private val lastActionByPackage = ConcurrentHashMap<String, Long>()
     private val lastScanByPackage = ConcurrentHashMap<String, Long>()
     private val pendingTrailingScan = ConcurrentHashMap<String, Boolean>()
+    // One scan/action at a time per package: overlapping events used to match the same ad twice.
+    private val busyPackages = ConcurrentHashMap<String, Boolean>()
 
     private val ruleReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -78,12 +82,13 @@ class SkipAdsService : AccessibilityService() {
             return
         }
 
+        if (busyPackages.containsKey(pkgName)) return
         val root = rootInActiveWindow ?: event.source ?: return
         val className = event.className?.toString().orEmpty()
         lastScanByPackage[pkgName] = now
 
         serviceScope.launch {
-            val found = scanAndExecute(root, pkgName, className)
+            val found = guardedScan(root, pkgName, className)
             if (!found && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 repeat(settings.maxRetries.coerceIn(1, 15)) {
                     delay(settings.retryDelayMs.coerceIn(80L, 600L))
@@ -91,7 +96,7 @@ class SkipAdsService : AccessibilityService() {
                         return@launch
                     }
                     val retryRoot = rootInActiveWindow ?: return@launch
-                    if (scanAndExecute(retryRoot, pkgName, className)) {
+                    if (guardedScan(retryRoot, pkgName, className)) {
                         return@launch
                     }
                 }
@@ -111,11 +116,20 @@ class SkipAdsService : AccessibilityService() {
             val root = rootInActiveWindow ?: return@launch
             if (root.packageName?.toString()?.lowercase() != pkgName) return@launch
             lastScanByPackage[pkgName] = System.currentTimeMillis()
-            scanAndExecute(root, pkgName, className)
+            guardedScan(root, pkgName, className)
         }
     }
 
-    private fun scanAndExecute(root: AccessibilityNodeInfo, pkgName: String, className: String): Boolean {
+    private suspend fun guardedScan(root: AccessibilityNodeInfo, pkgName: String, className: String): Boolean {
+        if (busyPackages.putIfAbsent(pkgName, true) != null) return false
+        try {
+            return scanAndExecute(root, pkgName, className)
+        } finally {
+            busyPackages.remove(pkgName)
+        }
+    }
+
+    private suspend fun scanAndExecute(root: AccessibilityNodeInfo, pkgName: String, className: String): Boolean {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var inspected = 0
@@ -142,15 +156,15 @@ class SkipAdsService : AccessibilityService() {
                 candidates++
                 val match = repository.evaluateCandidate(candidate, pkgName, className)
                 if (match.matched) {
-                    val engineUsed = executeAction(node, match.action)
-                    Log.d(TAG, "match pkg=$pkgName text=\"$candidate\" action=${match.action} source=${match.source} engine=$engineUsed")
+                    val (engineUsed, effectiveAction) = performMatchedAction(node, match.action, pkgName)
+                    Log.d(TAG, "match pkg=$pkgName text=\"$candidate\" action=${match.action} source=${match.source} done=$effectiveAction engine=$engineUsed")
                     if (engineUsed != null) {
                         lastActionByPackage[pkgName] = System.currentTimeMillis()
                         repository.recordSkipEvent(
                             packageName = pkgName,
                             matchedText = candidate,
                             ruleSource = match.source,
-                            action = match.action,
+                            action = effectiveAction,
                             engineUsed = engineUsed
                         )
                         return true
@@ -164,8 +178,134 @@ class SkipAdsService : AccessibilityService() {
                 if (child != null) queue.add(child)
             }
         }
-        Log.v(TAG, "scan pkg=$pkgName inspected=$inspected texts=$candidates left=${queue.size}")
+        if (DEBUG_SCAN) Log.v(TAG, "scan pkg=$pkgName inspected=$inspected texts=$candidates left=${queue.size}")
         return false
+    }
+
+    /**
+     * CLOSE_AD / SCROLL_NEXT matches first try the exact tap sequence that closes the ad
+     * (menu -> "Ocultar anuncio" -> reason). If any step is missing the menu is dismissed and the
+     * swipe is used as a fallback so the ad is still skipped.
+     */
+    private suspend fun performMatchedAction(
+        label: AccessibilityNodeInfo,
+        action: SkipAction,
+        pkgName: String
+    ): Pair<String?, SkipAction> {
+        val settings = repository.settings.value
+        if ((action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT) && settings.closeSequenceEnabled) {
+            val taps = runCloseSequence(label, pkgName)
+            if (taps > 0) return "Secuencia ($taps toques)" to SkipAction.CLOSE_AD
+        }
+        val fallback = if (action == SkipAction.CLOSE_AD) SkipAction.SCROLL_NEXT else action
+        return executeAction(label, fallback) to fallback
+    }
+
+    /** Returns the number of taps performed, or 0 when the ad could not be closed. */
+    private suspend fun runCloseSequence(label: AccessibilityNodeInfo, pkgName: String): Int {
+        val menu = findMenuButton(label)
+        if (menu == null) {
+            Log.d(TAG, "close: no overflow menu near the ad label")
+            return 0
+        }
+        if (executeAction(menu, SkipAction.CLICK) == null) {
+            Log.d(TAG, "close: menu tap failed")
+            return 0
+        }
+        Log.d(TAG, "close: menu opened")
+
+        val hide = awaitNode(pkgName, AdCloseSequence.HIDE, AdCloseSequence.MENU_TIMEOUT_MS)
+        if (hide == null || executeAction(hide, SkipAction.CLICK) == null) {
+            Log.d(TAG, "close: hide option not found, closing menu")
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(150)
+            return 0
+        }
+        Log.d(TAG, "close: hide tapped")
+        var taps = 2
+
+        val reason = awaitNode(pkgName, AdCloseSequence.REASON, AdCloseSequence.REASON_TIMEOUT_MS)
+        if (reason != null && executeAction(reason, SkipAction.CLICK) != null) {
+            taps++
+            Log.d(TAG, "close: reason tapped")
+            val confirm = awaitNode(pkgName, AdCloseSequence.CONFIRM, AdCloseSequence.CONFIRM_TIMEOUT_MS)
+            if (confirm != null && executeAction(confirm, SkipAction.CLICK) != null) {
+                taps++
+                Log.d(TAG, "close: confirm tapped")
+            }
+        }
+        return taps
+    }
+
+    /** Overflow ("...") button of the ad that owns [label]: nearest ancestor that contains one. */
+    private fun findMenuButton(label: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val labelRect = Rect()
+        label.getBoundsInScreen(labelRect)
+        val labelY = labelRect.exactCenterY()
+        var ancestor = label.parent
+        var level = 0
+        while (ancestor != null && level < AdCloseSequence.MAX_ANCESTOR_LEVELS) {
+            var best: AccessibilityNodeInfo? = null
+            var bestDistance = Float.MAX_VALUE
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(ancestor)
+            var inspected = 0
+            while (queue.isNotEmpty() && inspected < 400) {
+                val node = queue.removeFirst()
+                inspected++
+                if (!node.isVisibleToUser) continue
+                val text = (node.contentDescription ?: node.text)?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty() && text.length <= 60 && AdCloseSequence.MENU.containsMatchIn(text)) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    val distance = kotlin.math.abs(rect.exactCenterY() - labelY)
+                    if (!rect.isEmpty && distance < bestDistance) {
+                        best = node
+                        bestDistance = distance
+                    }
+                }
+                for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+            }
+            if (best != null) return best
+            ancestor = ancestor.parent
+            level++
+        }
+        return null
+    }
+
+    private suspend fun awaitNode(pkgName: String, patterns: List<Regex>, timeoutMs: Long): AccessibilityNodeInfo? {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            findByPatterns(pkgName, patterns)?.let { return it }
+            delay(90)
+        }
+        return null
+    }
+
+    /** First visible node (in the app's windows) matching the patterns, honouring pattern order. */
+    private fun findByPatterns(pkgName: String, patterns: List<Regex>): AccessibilityNodeInfo? {
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        rootInActiveWindow?.let { roots.add(it) }
+        windows?.forEach { window -> window.root?.let { roots.add(it) } }
+        val labelled = ArrayList<Pair<AccessibilityNodeInfo, String>>()
+        for (root in roots) {
+            if (root.packageName?.toString()?.lowercase() != pkgName) continue
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var inspected = 0
+            while (queue.isNotEmpty() && inspected < AdCloseSequence.MAX_NODES_PER_SEARCH) {
+                val node = queue.removeFirst()
+                inspected++
+                if (!node.isVisibleToUser) continue
+                val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty() && text.length <= 80) labelled.add(node to text)
+                for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        for (pattern in patterns) {
+            labelled.firstOrNull { pattern.containsMatchIn(it.second) }?.let { return it.first }
+        }
+        return null
     }
 
     private fun executeAction(node: AccessibilityNodeInfo, action: SkipAction): String? {
@@ -178,6 +318,7 @@ class SkipAdsService : AccessibilityService() {
             SkipAction.BACK -> {
                 if (performGlobalAction(GLOBAL_ACTION_BACK)) "Accesibilidad (Atrás)" else null
             }
+            SkipAction.CLOSE_AD -> executeAction(node, SkipAction.SCROLL_NEXT)
             SkipAction.SCROLL_NEXT -> {
                 if (!settings.scrollSwipeEnabled) return null
                 val metrics = resources.displayMetrics
@@ -279,5 +420,6 @@ class SkipAdsService : AccessibilityService() {
         private const val TAG = "SkipAds.Service"
         private const val MAX_NODES_PER_SCAN = 2500
         private const val SCAN_BUDGET_NANOS = 150_000_000L
+        private const val DEBUG_SCAN = false
     }
 }

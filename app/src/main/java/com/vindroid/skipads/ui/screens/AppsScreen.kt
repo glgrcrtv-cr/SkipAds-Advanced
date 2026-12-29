@@ -162,7 +162,7 @@ fun AppsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (preset.defaultAction == SkipAction.SCROLL_NEXT) {
+                                    imageVector = if (preset.defaultAction == SkipAction.SCROLL_NEXT || preset.defaultAction == SkipAction.CLOSE_AD) {
                                         Icons.Rounded.SwipeUp
                                     } else {
                                         Icons.Rounded.TouchApp

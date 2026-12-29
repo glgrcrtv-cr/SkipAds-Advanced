@@ -4,12 +4,14 @@ enum class SkipAction(val id: String, val label: String) {
     CLICK("click", "Toque"),
     BACK("back", "Atrás"),
     SCROLL_NEXT("scroll", "Deslizar"),
+    CLOSE_AD("close", "Cerrar anuncio"),
     DISMISS("dismiss", "Ocultar");
 
     companion object {
         fun fromId(value: String?): SkipAction = when (value?.lowercase()?.trim()) {
             "back" -> BACK
             "scroll", "scroll_next", "swipe" -> SCROLL_NEXT
+            "close", "close_ad", "sequence" -> CLOSE_AD
             "dismiss", "hide" -> DISMISS
             else -> CLICK
         }
@@ -114,5 +116,6 @@ data class EngineSettings(
     val maxRetries: Int = 8,
     val cooldownMs: Long = 1200L,
     val gestureDurationMs: Long = 110L,
-    val scrollSwipeEnabled: Boolean = true
+    val scrollSwipeEnabled: Boolean = true,
+    val closeSequenceEnabled: Boolean = true
 )
