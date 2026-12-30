@@ -282,10 +282,11 @@ class RuleRepository private constructor(context: Context) {
         if (preset != null) {
             val regexes = compiledPresetRegexCache[preset.id].orEmpty()
             regexes.firstOrNull { it.containsMatchIn(text.trim()) }?.let { matchedRegex ->
-                val resolvedAction = if (text.contains("Ocultar", true) || text.contains("Hide", true)) {
-                    SkipAction.CLICK
-                } else {
-                    preset.defaultAction
+                val resolvedAction = when {
+                    text.contains("Ocultar", true) || text.contains("Hide", true) -> SkipAction.CLICK
+                    // YouTube's default is the skip-button click; sponsored cards need the close sequence.
+                    preset.id == BuiltInPresets.ID_YOUTUBE && SPONSORED_LABEL.matches(text.trim()) -> SkipAction.CLOSE_AD
+                    else -> preset.defaultAction
                 }
                 return MatchResult(
                     matched = true,
@@ -530,6 +531,7 @@ class RuleRepository private constructor(context: Context) {
         private const val KEY_COOLDOWN = "cooldown_ms_v2"
         private const val KEY_GESTURE_DURATION = "gesture_duration_ms_v2"
         private const val KEY_SCROLL_SWIPE = "scroll_swipe_v2"
+        private val SPONSORED_LABEL = Regex("^(patrocinado|sponsored|publicidad)$", RegexOption.IGNORE_CASE)
         private const val KEY_CLOSE_SEQUENCE = "close_sequence_v1"
         private const val KEY_CLOSE_LOG_OVERLAY = "close_log_overlay_v1"
         private const val KEY_TOTAL_SKIPS = "total_skips_v2"

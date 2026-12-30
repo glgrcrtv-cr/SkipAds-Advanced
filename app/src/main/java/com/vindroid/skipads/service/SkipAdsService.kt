@@ -356,16 +356,22 @@ class SkipAdsService : AccessibilityService() {
         clog("HIDE tocado ${describe(hide)}")
         var taps = 2
 
-        val reason = awaitNew(pkgName, AdCloseSequence.REASON, seen, AdCloseSequence.REASON_TIMEOUT_MS, "MOTIVO")
-        if (reason != null) {
+        // After "Ocultar" some apps ask a reason first (Facebook), others go straight to a
+        // "Cerrar" button (YouTube). Take whichever new control shows up first.
+        val next = awaitNew(pkgName, AdCloseSequence.REASON + AdCloseSequence.CONFIRM, seen, AdCloseSequence.REASON_TIMEOUT_MS, "MOTIVO/CERRAR")
+        if (next != null) {
+            val nextText = (next.text ?: next.contentDescription)?.toString().orEmpty()
+            val isReason = AdCloseSequence.REASON.any { it.containsMatchIn(nextText) }
             seen = labelledNodes(pkgName).map { it.key }.toHashSet()
-            if (executeAction(reason, SkipAction.CLICK, nodeFirst = true) != null) {
+            if (executeAction(next, SkipAction.CLICK, nodeFirst = true) != null) {
                 taps++
-                clog("MOTIVO tocado ${describe(reason)}")
-                val confirm = awaitNew(pkgName, AdCloseSequence.CONFIRM, seen, AdCloseSequence.CONFIRM_TIMEOUT_MS, "CONFIRMAR")
-                if (confirm != null && executeAction(confirm, SkipAction.CLICK, nodeFirst = true) != null) {
-                    taps++
-                    clog("CONFIRMAR tocado")
+                clog((if (isReason) "MOTIVO" else "CERRAR") + " tocado ${describe(next)}")
+                if (isReason) {
+                    val confirm = awaitNew(pkgName, AdCloseSequence.CONFIRM, seen, AdCloseSequence.CONFIRM_TIMEOUT_MS, "CONFIRMAR")
+                    if (confirm != null && executeAction(confirm, SkipAction.CLICK, nodeFirst = true) != null) {
+                        taps++
+                        clog("CONFIRMAR tocado")
+                    }
                 }
             }
         }

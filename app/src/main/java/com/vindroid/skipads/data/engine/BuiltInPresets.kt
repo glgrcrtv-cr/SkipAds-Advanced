@@ -14,13 +14,15 @@ object BuiltInPresets {
             id = ID_YOUTUBE,
             displayName = "YouTube",
             packageNames = setOf("com.google.android.youtube"),
-            description = "Pulsa al instante Saltar anuncio / Skip Ad y cierra banners patrocinados.",
+            description = "Pulsa Saltar anuncio / Skip Ad al instante y cierra tarjetas Patrocinado con la secuencia menú, Ocultar, Cerrar.",
             defaultAction = SkipAction.CLICK,
             keywords = listOf("Saltar anuncio", "Omitir anuncio", "Skip Ad", "Skip Ads", "Saltar", "Omitir", "跳过"),
             regexPatterns = listOf(
                 """^(saltar|omitir|skip)(\s+(ad|ads|anuncio|anuncios|advertisement))?$""",
                 """^(saltar|omitir|skip)\s+(ad|ads|anuncio|anuncios)\b.{0,12}$""",
-                """^cerrar\s+anuncio$"""
+                """^cerrar\s+anuncio$""",
+                // Sponsored cards in the feed: closed with the tap sequence (menu, Ocultar, Cerrar).
+                """^(patrocinado|sponsored|publicidad)$"""
             ),
             enabled = true
         ),
