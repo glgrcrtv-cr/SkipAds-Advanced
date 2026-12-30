@@ -35,7 +35,7 @@ object AdCloseSequence {
     )
 
     val CONFIRM: List<Regex> = listOf(
-        rx("""^(listo|hecho|done|aceptar|ok|enviar|submit|continuar|continue|cerrar|close)$""")
+        rx("""^(listo|hecho|done|aceptar|enviar|submit)$""")
     )
 
     const val MENU_TIMEOUT_MS = 1_800L

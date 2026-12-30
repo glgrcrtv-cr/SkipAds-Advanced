@@ -38,6 +38,7 @@ class SkipAdsService : AccessibilityService() {
     private val pendingTrailingScan = ConcurrentHashMap<String, Boolean>()
     // One scan/action at a time per package: overlapping events used to match the same ad twice.
     private val busyPackages = ConcurrentHashMap<String, Boolean>()
+    private val sequenceQuietUntil = ConcurrentHashMap<String, Long>()
 
     private val ruleReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -193,9 +194,14 @@ class SkipAdsService : AccessibilityService() {
         pkgName: String
     ): Pair<String?, SkipAction> {
         val settings = repository.settings.value
+        if (SystemClock.uptimeMillis() < (sequenceQuietUntil[pkgName] ?: 0L)) return null to action
         if ((action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT) && settings.closeSequenceEnabled) {
             val taps = runCloseSequence(label, pkgName)
-            if (taps > 0) return "Secuencia ($taps toques)" to SkipAction.CLOSE_AD
+            if (taps > 0) {
+                // The "Publicidad" label can linger on the "anuncio oculto" placeholder: stay quiet a while.
+                sequenceQuietUntil[pkgName] = SystemClock.uptimeMillis() + 3_500L
+                return "Secuencia ($taps toques)" to SkipAction.CLOSE_AD
+            }
         }
         val fallback = if (action == SkipAction.CLOSE_AD) SkipAction.SCROLL_NEXT else action
         return executeAction(label, fallback) to fallback
@@ -208,40 +214,64 @@ class SkipAdsService : AccessibilityService() {
             Log.d(TAG, "close: no overflow menu near the ad label")
             return 0
         }
-        if (executeAction(menu, SkipAction.CLICK) == null) {
+        // Only nodes that appear AFTER a tap are valid targets for the next step, so text that was
+        // already in the feed ("Cerrar", "Listo", other posts' menus...) can never be tapped by mistake.
+        var seen = labelledNodes(pkgName).map { it.key }.toHashSet()
+        if (executeAction(menu, SkipAction.CLICK, nodeFirst = true) == null) {
             Log.d(TAG, "close: menu tap failed")
             return 0
         }
-        Log.d(TAG, "close: menu opened")
+        Log.d(TAG, "close: menu tapped")
 
-        val hide = awaitNode(pkgName, AdCloseSequence.HIDE, AdCloseSequence.MENU_TIMEOUT_MS)
-        if (hide == null || executeAction(hide, SkipAction.CLICK) == null) {
-            Log.d(TAG, "close: hide option not found, closing menu")
+        val hide = awaitNew(pkgName, AdCloseSequence.HIDE, seen, AdCloseSequence.MENU_TIMEOUT_MS)
+        if (hide == null) {
+            // Back only when the tap really opened something; otherwise Back would leave the feed.
+            if (labelledNodes(pkgName).any { it.key !in seen }) {
+                Log.d(TAG, "close: hide option not found, closing menu")
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                delay(150)
+            } else {
+                Log.d(TAG, "close: menu did not open")
+            }
+            return 0
+        }
+        seen = labelledNodes(pkgName).map { it.key }.toHashSet()
+        if (executeAction(hide, SkipAction.CLICK, nodeFirst = true) == null) {
+            Log.d(TAG, "close: hide tap failed")
             performGlobalAction(GLOBAL_ACTION_BACK)
-            delay(150)
             return 0
         }
         Log.d(TAG, "close: hide tapped")
         var taps = 2
 
-        val reason = awaitNode(pkgName, AdCloseSequence.REASON, AdCloseSequence.REASON_TIMEOUT_MS)
-        if (reason != null && executeAction(reason, SkipAction.CLICK) != null) {
-            taps++
-            Log.d(TAG, "close: reason tapped")
-            val confirm = awaitNode(pkgName, AdCloseSequence.CONFIRM, AdCloseSequence.CONFIRM_TIMEOUT_MS)
-            if (confirm != null && executeAction(confirm, SkipAction.CLICK) != null) {
+        val reason = awaitNew(pkgName, AdCloseSequence.REASON, seen, AdCloseSequence.REASON_TIMEOUT_MS)
+        if (reason != null) {
+            seen = labelledNodes(pkgName).map { it.key }.toHashSet()
+            if (executeAction(reason, SkipAction.CLICK, nodeFirst = true) != null) {
                 taps++
-                Log.d(TAG, "close: confirm tapped")
+                Log.d(TAG, "close: reason tapped")
+                val confirm = awaitNew(pkgName, AdCloseSequence.CONFIRM, seen, AdCloseSequence.CONFIRM_TIMEOUT_MS)
+                if (confirm != null && executeAction(confirm, SkipAction.CLICK, nodeFirst = true) != null) {
+                    taps++
+                    Log.d(TAG, "close: confirm tapped")
+                }
             }
         }
         return taps
     }
 
-    /** Overflow ("...") button of the ad that owns [label]: nearest ancestor that contains one. */
+    /**
+     * Overflow ("...") button of the ad that owns [label]. It must sit in the right part of the
+     * screen and within a short vertical distance of the label, so another post's menu or a tab
+     * bar entry is never chosen.
+     */
     private fun findMenuButton(label: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val labelRect = Rect()
         label.getBoundsInScreen(labelRect)
         val labelY = labelRect.exactCenterY()
+        val metrics = resources.displayMetrics
+        val maxDistance = metrics.heightPixels * 0.10f
+        val minX = metrics.widthPixels * 0.55f
         var ancestor = label.parent
         var level = 0
         while (ancestor != null && level < AdCloseSequence.MAX_ANCESTOR_LEVELS) {
@@ -259,7 +289,9 @@ class SkipAdsService : AccessibilityService() {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
                     val distance = kotlin.math.abs(rect.exactCenterY() - labelY)
-                    if (!rect.isEmpty && distance < bestDistance) {
+                    if (!rect.isEmpty && rect.exactCenterX() >= minX && distance <= maxDistance &&
+                        distance < bestDistance && safeTapPoint(node) != null
+                    ) {
                         best = node
                         bestDistance = distance
                     }
@@ -273,21 +305,32 @@ class SkipAdsService : AccessibilityService() {
         return null
     }
 
-    private suspend fun awaitNode(pkgName: String, patterns: List<Regex>, timeoutMs: Long): AccessibilityNodeInfo? {
+    private class LabelledNode(val node: AccessibilityNodeInfo, val text: String, val key: String)
+
+    private suspend fun awaitNew(
+        pkgName: String,
+        patterns: List<Regex>,
+        seen: Set<String>,
+        timeoutMs: Long
+    ): AccessibilityNodeInfo? {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < deadline) {
-            findByPatterns(pkgName, patterns)?.let { return it }
+            val fresh = labelledNodes(pkgName).filter { it.key !in seen }
+            for (pattern in patterns) {
+                fresh.firstOrNull { pattern.containsMatchIn(it.text) }?.let { return it.node }
+            }
             delay(90)
         }
         return null
     }
 
-    /** First visible node (in the app's windows) matching the patterns, honouring pattern order. */
-    private fun findByPatterns(pkgName: String, patterns: List<Regex>): AccessibilityNodeInfo? {
+    /** Visible labelled nodes of the app across its windows (popups and bottom sheets included). */
+    private fun labelledNodes(pkgName: String): List<LabelledNode> {
         val roots = ArrayList<AccessibilityNodeInfo>()
         rootInActiveWindow?.let { roots.add(it) }
         windows?.forEach { window -> window.root?.let { roots.add(it) } }
-        val labelled = ArrayList<Pair<AccessibilityNodeInfo, String>>()
+        val result = ArrayList<LabelledNode>()
+        val rect = Rect()
         for (root in roots) {
             if (root.packageName?.toString()?.lowercase() != pkgName) continue
             val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -298,17 +341,17 @@ class SkipAdsService : AccessibilityService() {
                 inspected++
                 if (!node.isVisibleToUser) continue
                 val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
-                if (text.isNotEmpty() && text.length <= 80) labelled.add(node to text)
+                if (text.isNotEmpty() && text.length <= 80) {
+                    node.getBoundsInScreen(rect)
+                    result.add(LabelledNode(node, text, "$text|${rect.flattenToString()}"))
+                }
                 for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
             }
         }
-        for (pattern in patterns) {
-            labelled.firstOrNull { pattern.containsMatchIn(it.second) }?.let { return it.first }
-        }
-        return null
+        return result
     }
 
-    private fun executeAction(node: AccessibilityNodeInfo, action: SkipAction): String? {
+    private fun executeAction(node: AccessibilityNodeInfo, action: SkipAction, nodeFirst: Boolean = false): String? {
         val settings = repository.settings.value
         val preferShizuku = settings.touchMode == TouchEngineMode.SHIZUKU ||
             (settings.touchMode == TouchEngineMode.AUTO && ShizukuController.isReady())
@@ -335,34 +378,52 @@ class SkipAdsService : AccessibilityService() {
                 null
             }
             SkipAction.CLICK, SkipAction.DISMISS -> {
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
-                val centerX = rect.exactCenterX()
-                val centerY = rect.exactCenterY()
+                // Exact tap: the node's own click action needs no coordinates, so it cannot land on the
+                // status bar (which scrolls the feed to the top) or on a stale position.
+                if (nodeFirst || !preferShizuku) {
+                    var current: AccessibilityNodeInfo? = node
+                    repeat(4) {
+                        val target = current ?: return@repeat
+                        if (target.isClickable && target.isVisibleToUser &&
+                            target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        ) {
+                            return "Accesibilidad"
+                        }
+                        current = target.parent
+                    }
+                }
 
-                if (preferShizuku && !rect.isEmpty && ShizukuController.injectTap(centerX, centerY)) {
+                val point = safeTapPoint(node) ?: return null
+                if (preferShizuku && ShizukuController.injectTap(point.first, point.second)) {
                     return "Shizuku Binder"
                 }
                 if (!allowAccessibilityFallback) return null
-
-                // Try native node click up to 4 parent levels first
-                var current: AccessibilityNodeInfo? = node
-                repeat(4) {
-                    val target = current ?: return@repeat
-                    if (target.isClickable && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                        return "Accesibilidad"
-                    }
-                    current = target.parent
-                }
-
-                // Fallback to coordinate gesture dispatch
-                if (!rect.isEmpty && dispatchTapGesture(centerX, centerY, settings.gestureDurationMs)) {
+                if (dispatchTapGesture(point.first, point.second, settings.gestureDurationMs)) {
                     "Accesibilidad (Gesto)"
                 } else {
                     null
                 }
             }
         }
+    }
+
+    /**
+     * Center of the part of [node] that is really on screen, away from the status bar and the
+     * navigation bar. Returns null when the node is mostly clipped: a tap there would hit
+     * something else (a tap on the status bar scrolls the feed to the top).
+     */
+    private fun safeTapPoint(node: AccessibilityNodeInfo): Pair<Float, Float>? {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.isEmpty) return null
+        val metrics = resources.displayMetrics
+        val clip = Rect(0, (metrics.heightPixels * 0.07f).toInt(), metrics.widthPixels, (metrics.heightPixels * 0.96f).toInt())
+        val visible = Rect(rect)
+        if (!visible.intersect(clip)) return null
+        val full = rect.width().toLong() * rect.height()
+        val part = visible.width().toLong() * visible.height()
+        if (full <= 0 || part * 2 < full) return null
+        return visible.exactCenterX() to visible.exactCenterY()
     }
 
     private fun dispatchTapGesture(x: Float, y: Float, durationMs: Long): Boolean {
