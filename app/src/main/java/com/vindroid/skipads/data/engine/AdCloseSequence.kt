@@ -38,7 +38,7 @@ object AdCloseSequence {
         rx("""^(listo|hecho|done|aceptar|enviar|submit)$""")
     )
 
-    const val MENU_TIMEOUT_MS = 1_800L
+    const val MENU_TIMEOUT_MS = 2_500L
     const val REASON_TIMEOUT_MS = 1_500L
     const val CONFIRM_TIMEOUT_MS = 700L
     const val MAX_ANCESTOR_LEVELS = 12

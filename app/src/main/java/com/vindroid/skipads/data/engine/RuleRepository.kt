@@ -295,7 +295,8 @@ class RuleRepository private constructor(context: Context) {
                     elapsedMicros = (System.nanoTime() - startNanos) / 1000L
                 )
             }
-            preset.keywords.firstOrNull { kw -> text.contains(kw, ignoreCase = true) }?.let { kw ->
+            // Keyword must be (almost) the whole text: "anuncios" inside a settings label is not an ad.
+            preset.keywords.firstOrNull { kw -> text.contains(kw, ignoreCase = true) && text.trim().length <= kw.length + 4 }?.let { kw ->
                 val resolvedAction = if (kw.equals("Ocultar anuncio", true) || kw.equals("Hide ad", true)) {
                     SkipAction.CLICK
                 } else {

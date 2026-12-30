@@ -195,7 +195,9 @@ class SkipAdsService : AccessibilityService() {
 
             val text = node.text?.toString()?.trim().orEmpty()
             val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val isInput = node.className?.toString()?.endsWith("EditText") == true
             val candidate = when {
+                isInput -> ""
                 text.isNotEmpty() -> text
                 desc.isNotEmpty() -> desc
                 else -> ""
@@ -204,6 +206,7 @@ class SkipAdsService : AccessibilityService() {
             if (candidate.length in 2..120) {
                 candidates++
                 val match = repository.evaluateCandidate(candidate, pkgName, className)
+                if (!match.matched) logNearMiss(node, candidate, pkgName)
                 if (match.matched) {
                     tracing = true
                     CloseLog.add("=== ${pkgName.substringAfterLast('.')} \"${candidate.take(40)}\" accion=${match.action} regla=${match.source}")
@@ -252,6 +255,7 @@ class SkipAdsService : AccessibilityService() {
         if (SystemClock.uptimeMillis() < (sequenceQuietUntil[pkgName] ?: 0L)) return null to action
         if ((action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT) && settings.closeSequenceEnabled) {
             val taps = runCloseSequence(label, pkgName)
+            if (taps < 0) return null to action
             if (taps > 0) {
                 // The "Publicidad" label can linger on the "anuncio oculto" placeholder: stay quiet a while.
                 sequenceQuietUntil[pkgName] = SystemClock.uptimeMillis() + 3_500L
@@ -261,6 +265,35 @@ class SkipAdsService : AccessibilityService() {
         val fallback = if (action == SkipAction.CLOSE_AD) SkipAction.SCROLL_NEXT else action
         if (settings.closeSequenceEnabled) CloseLog.add("respaldo: $fallback")
         return executeAction(label, fallback) to fallback
+    }
+
+    private val nearMissSeen = ConcurrentHashMap<String, Long>()
+    private val NEAR_MISS = Regex("(omitir|saltar|skip|anuncio|publicidad|patrocin|sponsor|promo)", RegexOption.IGNORE_CASE)
+
+    /** Texts that look like ad controls but matched no rule: shows what to add to the patterns. */
+    private fun logNearMiss(node: AccessibilityNodeInfo, candidate: String, pkgName: String) {
+        if (!repository.settings.value.closeLogOverlay || !NEAR_MISS.containsMatchIn(candidate)) return
+        val key = "$pkgName|$candidate"
+        val now = SystemClock.uptimeMillis()
+        if (now - (nearMissSeen[key] ?: 0L) < 4_000L) return
+        if (nearMissSeen.size > 200) nearMissSeen.clear()
+        nearMissSeen[key] = now
+        CloseLog.add("? sin regla ${pkgName.substringAfterLast('.')} ${describe(node)}")
+    }
+
+    private fun hasFocusedInput(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var inspected = 0
+        while (queue.isNotEmpty() && inspected < 600) {
+            val node = queue.removeFirst()
+            inspected++
+            if (!node.isVisibleToUser) continue
+            if (node.className?.toString()?.endsWith("EditText") == true && node.isFocused) return true
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+        return false
     }
 
     private fun clog(message: String) {
@@ -279,6 +312,10 @@ class SkipAdsService : AccessibilityService() {
 
     /** Returns the number of taps performed, or 0 when the ad could not be closed. */
     private suspend fun runCloseSequence(label: AccessibilityNodeInfo, pkgName: String): Int {
+        if (hasFocusedInput()) {
+            clog("omitido: campo de busqueda enfocado (no es un anuncio real)")
+            return -1
+        }
         val m = resources.displayMetrics
         clog("--- inicio pkg=$pkgName pantalla=${m.widthPixels}x${m.heightPixels}")
         clog("etiqueta ${describe(label)}")
@@ -296,6 +333,7 @@ class SkipAdsService : AccessibilityService() {
             return 0
         }
         clog("menu tocado, esperando opciones nuevas...")
+        delay(200)
 
         val hide = awaitNew(pkgName, AdCloseSequence.HIDE, seen, AdCloseSequence.MENU_TIMEOUT_MS, "HIDE")
         if (hide == null) {
@@ -343,7 +381,6 @@ class SkipAdsService : AccessibilityService() {
     private fun findMenuButton(label: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val labelRect = Rect()
         label.getBoundsInScreen(labelRect)
-        val labelY = labelRect.exactCenterY()
         val metrics = resources.displayMetrics
         val maxDistance = metrics.heightPixels * 0.10f
         val minX = metrics.widthPixels * 0.55f
@@ -363,7 +400,13 @@ class SkipAdsService : AccessibilityService() {
                 if (text.isNotEmpty() && text.length <= 60 && AdCloseSequence.MENU.containsMatchIn(text)) {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
-                    val distance = kotlin.math.abs(rect.exactCenterY() - labelY)
+                    // Gap between the button and the label box (0 when inside it, e.g. a full-screen Reel label).
+                    val cy = rect.exactCenterY()
+                    val distance = when {
+                        cy < labelRect.top -> labelRect.top - cy
+                        cy > labelRect.bottom -> cy - labelRect.bottom
+                        else -> 0f
+                    }
                     val ok = !rect.isEmpty && rect.exactCenterX() >= minX && distance <= maxDistance &&
                         safeTapPoint(node) != null
                     clog("candidato menu ${describe(node)} dist=${distance.toInt()} ${if (ok) "OK" else "descartado"}")
@@ -404,6 +447,7 @@ class SkipAdsService : AccessibilityService() {
             delay(90)
         }
         clog("$step NO encontrado en ${timeoutMs}ms; nodos nuevos=${lastFresh.size}")
+        clog("  ventanas: " + (windows?.joinToString { "${it.root?.packageName}/${it.type}" } ?: "ninguna"))
         lastFresh.take(14).forEach { clog("  nuevo: ${it.key}") }
         return null
     }
@@ -416,7 +460,8 @@ class SkipAdsService : AccessibilityService() {
         val result = ArrayList<LabelledNode>()
         val rect = Rect()
         for (root in roots) {
-            if (root.packageName?.toString()?.lowercase() != pkgName) continue
+            val rootPkg = root.packageName?.toString()?.lowercase().orEmpty()
+            if (rootPkg == packageName || rootPkg == "com.android.systemui") continue
             val queue = ArrayDeque<AccessibilityNodeInfo>()
             queue.add(root)
             var inspected = 0

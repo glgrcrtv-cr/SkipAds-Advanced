@@ -18,7 +18,8 @@ object BuiltInPresets {
             defaultAction = SkipAction.CLICK,
             keywords = listOf("Saltar anuncio", "Omitir anuncio", "Skip Ad", "Skip Ads", "Saltar", "Omitir", "跳过"),
             regexPatterns = listOf(
-                """^(saltar|omitir|skip)(\s+ad(s)?|\s+anuncio)?$""",
+                """^(saltar|omitir|skip)(\s+(ad|ads|anuncio|anuncios|advertisement))?$""",
+                """^(saltar|omitir|skip)\s+(ad|ads|anuncio|anuncios)\b.{0,12}$""",
                 """^cerrar\s+anuncio$"""
             ),
             enabled = true
@@ -32,6 +33,7 @@ object BuiltInPresets {
             keywords = listOf("Publicidad", "Patrocinado", "Sponsored", "Promoción"),
             regexPatterns = listOf(
                 """^(publicidad|patrocinado|sponsored)$""",
+                """^reel\s+de\s+.{1,60}\s+(publicidad|patrocinado|sponsored)\s*$""",
                 """^publicación\s+sugerida$"""
             ),
             enabled = true
@@ -45,6 +47,7 @@ object BuiltInPresets {
             keywords = listOf("Publicidad", "Patrocinado", "Sponsored", "Ocultar anuncio", "Hide ad"),
             regexPatterns = listOf(
                 """^(publicidad|patrocinado|sponsored)$""",
+                """^reel\s+de\s+.{1,60}\s+(publicidad|patrocinado|sponsored)\s*$""",
                 """^(sugerencia\s+para\s+ti|suggested\s+for\s+you)$"""
             ),
             enabled = true
