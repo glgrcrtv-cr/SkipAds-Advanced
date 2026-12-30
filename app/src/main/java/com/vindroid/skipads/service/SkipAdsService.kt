@@ -205,7 +205,14 @@ class SkipAdsService : AccessibilityService() {
                 candidates++
                 val match = repository.evaluateCandidate(candidate, pkgName, className)
                 if (match.matched) {
-                    val (engineUsed, effectiveAction) = performMatchedAction(node, match.action, pkgName)
+                    tracing = true
+                    CloseLog.add("=== ${pkgName.substringAfterLast('.')} \"${candidate.take(40)}\" accion=${match.action} regla=${match.source}")
+                    val (engineUsed, effectiveAction) = try {
+                        performMatchedAction(node, match.action, pkgName)
+                    } finally {
+                        tracing = false
+                    }
+                    CloseLog.add(if (engineUsed != null) "resultado: $effectiveAction via $engineUsed" else "resultado: SIN ACCION (cooldown, ajuste apagado o toque fallido)")
                     Log.d(TAG, "match pkg=$pkgName text=\"$candidate\" action=${match.action} source=${match.source} done=$effectiveAction engine=$engineUsed")
                     if (engineUsed != null) {
                         lastActionByPackage[pkgName] = System.currentTimeMillis()
@@ -244,8 +251,7 @@ class SkipAdsService : AccessibilityService() {
         val settings = repository.settings.value
         if (SystemClock.uptimeMillis() < (sequenceQuietUntil[pkgName] ?: 0L)) return null to action
         if ((action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT) && settings.closeSequenceEnabled) {
-            tracing = true
-            val taps = try { runCloseSequence(label, pkgName) } finally { tracing = false }
+            val taps = runCloseSequence(label, pkgName)
             if (taps > 0) {
                 // The "Publicidad" label can linger on the "anuncio oculto" placeholder: stay quiet a while.
                 sequenceQuietUntil[pkgName] = SystemClock.uptimeMillis() + 3_500L
