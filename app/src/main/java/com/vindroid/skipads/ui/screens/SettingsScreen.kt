@@ -26,6 +26,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.vindroid.skipads.data.engine.CloseLog
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -70,6 +77,56 @@ fun SettingsScreen(
         }
 
         // Performance & Gesture sliders
+        item {
+            val logLines by CloseLog.lines.collectAsState()
+            val context = LocalContext.current
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Registro del cierre de anuncios",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Muestra solo la secuencia de toques. El panel flotante lo dibuja sobre la app y no bloquea toques.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.closeLogOverlay,
+                        onCheckedChange = { enabled -> onUpdateSettings { it.copy(closeLogOverlay = enabled) } },
+                        modifier = Modifier.testTag("toggle_close_log_overlay"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = EmeraldPulse
+                        )
+                    )
+                }
+                Text(
+                    text = if (logLines.isEmpty()) "Sin eventos todavía." else logLines.takeLast(60).joinToString("\n"),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .verticalScroll(rememberScrollState())
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("skipads-close-log", CloseLog.text()))
+                    }) { Text("Copiar") }
+                    TextButton(onClick = { CloseLog.clear() }) { Text("Limpiar") }
+                }
+            }
+        }
+
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),

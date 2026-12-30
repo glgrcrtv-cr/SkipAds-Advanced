@@ -9,6 +9,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Path
 import android.graphics.Rect
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import android.widget.TextView
+import android.view.WindowManager
+import android.view.Gravity
+import android.graphics.PixelFormat
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -16,6 +22,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import com.vindroid.skipads.Constants
 import com.vindroid.skipads.data.engine.AdCloseSequence
+import com.vindroid.skipads.data.engine.CloseLog
 import com.vindroid.skipads.data.engine.RuleRepository
 import com.vindroid.skipads.data.model.SkipAction
 import com.vindroid.skipads.data.model.TouchEngineMode
@@ -59,6 +66,47 @@ class SkipAdsService : AccessibilityService() {
         ContextCompat.registerReceiver(this, ruleReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         updateServiceConfiguration()
+        startCloseLogOverlay()
+    }
+
+    private var overlayView: TextView? = null
+    private var overlayJob: kotlinx.coroutines.Job? = null
+    @Volatile private var tracing = false
+
+    /** Floating, touch-through window with the last close-sequence lines, drawn over the app. */
+    private fun startCloseLogOverlay() {
+        serviceScope.launch(Dispatchers.Main) {
+            repository.settings.map { it.closeLogOverlay }.distinctUntilChanged().collect { enabled ->
+                val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                overlayJob?.cancel()
+                overlayView?.let { runCatching { wm.removeView(it) } }
+                overlayView = null
+                if (!enabled) return@collect
+                val view = TextView(this@SkipAdsService).apply {
+                    setBackgroundColor(0xCC000000.toInt())
+                    setTextColor(0xFFB9F6CA.toInt())
+                    textSize = 9f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setPadding(8, 4, 8, 4)
+                    maxLines = 16
+                }
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT
+                ).apply { gravity = Gravity.BOTTOM or Gravity.START }
+                runCatching { wm.addView(view, params) }.onSuccess { overlayView = view }
+                overlayJob = launch {
+                    CloseLog.lines.collect { lines ->
+                        view.text = lines.takeLast(16).joinToString("\n") { it.substring(minOf(6, it.length)) }
+                    }
+                }
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -196,7 +244,8 @@ class SkipAdsService : AccessibilityService() {
         val settings = repository.settings.value
         if (SystemClock.uptimeMillis() < (sequenceQuietUntil[pkgName] ?: 0L)) return null to action
         if ((action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT) && settings.closeSequenceEnabled) {
-            val taps = runCloseSequence(label, pkgName)
+            tracing = true
+            val taps = try { runCloseSequence(label, pkgName) } finally { tracing = false }
             if (taps > 0) {
                 // The "Publicidad" label can linger on the "anuncio oculto" placeholder: stay quiet a while.
                 sequenceQuietUntil[pkgName] = SystemClock.uptimeMillis() + 3_500L
@@ -204,59 +253,79 @@ class SkipAdsService : AccessibilityService() {
             }
         }
         val fallback = if (action == SkipAction.CLOSE_AD) SkipAction.SCROLL_NEXT else action
+        if (settings.closeSequenceEnabled) CloseLog.add("respaldo: $fallback")
         return executeAction(label, fallback) to fallback
+    }
+
+    private fun clog(message: String) {
+        CloseLog.add(message)
+        Log.d(TAG, "close: $message")
+    }
+
+    private fun describe(node: AccessibilityNodeInfo): String {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        val label = (node.text ?: node.contentDescription)?.toString()?.take(40).orEmpty()
+        val cls = node.className?.toString()?.substringAfterLast('.').orEmpty()
+        val flags = (if (node.isClickable) "c" else "") + (if (node.isVisibleToUser) "v" else "")
+        return "\"$label\" $cls[$flags] ${r.flattenToString()}"
     }
 
     /** Returns the number of taps performed, or 0 when the ad could not be closed. */
     private suspend fun runCloseSequence(label: AccessibilityNodeInfo, pkgName: String): Int {
+        val m = resources.displayMetrics
+        clog("--- inicio pkg=$pkgName pantalla=${m.widthPixels}x${m.heightPixels}")
+        clog("etiqueta ${describe(label)}")
         val menu = findMenuButton(label)
         if (menu == null) {
-            Log.d(TAG, "close: no overflow menu near the ad label")
+            clog("FIN: sin boton de menu cerca de la etiqueta")
             return 0
         }
         // Only nodes that appear AFTER a tap are valid targets for the next step, so text that was
         // already in the feed ("Cerrar", "Listo", other posts' menus...) can never be tapped by mistake.
+        clog("menu elegido ${describe(menu)}")
         var seen = labelledNodes(pkgName).map { it.key }.toHashSet()
         if (executeAction(menu, SkipAction.CLICK, nodeFirst = true) == null) {
-            Log.d(TAG, "close: menu tap failed")
+            clog("menu tap failed")
             return 0
         }
-        Log.d(TAG, "close: menu tapped")
+        clog("menu tocado, esperando opciones nuevas...")
 
-        val hide = awaitNew(pkgName, AdCloseSequence.HIDE, seen, AdCloseSequence.MENU_TIMEOUT_MS)
+        val hide = awaitNew(pkgName, AdCloseSequence.HIDE, seen, AdCloseSequence.MENU_TIMEOUT_MS, "HIDE")
         if (hide == null) {
             // Back only when the tap really opened something; otherwise Back would leave the feed.
             if (labelledNodes(pkgName).any { it.key !in seen }) {
-                Log.d(TAG, "close: hide option not found, closing menu")
+                clog("hide option not found, closing menu")
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 delay(150)
             } else {
-                Log.d(TAG, "close: menu did not open")
+                clog("menu did not open")
             }
             return 0
         }
         seen = labelledNodes(pkgName).map { it.key }.toHashSet()
         if (executeAction(hide, SkipAction.CLICK, nodeFirst = true) == null) {
-            Log.d(TAG, "close: hide tap failed")
+            clog("hide tap failed")
             performGlobalAction(GLOBAL_ACTION_BACK)
             return 0
         }
-        Log.d(TAG, "close: hide tapped")
+        clog("HIDE tocado ${describe(hide)}")
         var taps = 2
 
-        val reason = awaitNew(pkgName, AdCloseSequence.REASON, seen, AdCloseSequence.REASON_TIMEOUT_MS)
+        val reason = awaitNew(pkgName, AdCloseSequence.REASON, seen, AdCloseSequence.REASON_TIMEOUT_MS, "MOTIVO")
         if (reason != null) {
             seen = labelledNodes(pkgName).map { it.key }.toHashSet()
             if (executeAction(reason, SkipAction.CLICK, nodeFirst = true) != null) {
                 taps++
-                Log.d(TAG, "close: reason tapped")
-                val confirm = awaitNew(pkgName, AdCloseSequence.CONFIRM, seen, AdCloseSequence.CONFIRM_TIMEOUT_MS)
+                clog("MOTIVO tocado ${describe(reason)}")
+                val confirm = awaitNew(pkgName, AdCloseSequence.CONFIRM, seen, AdCloseSequence.CONFIRM_TIMEOUT_MS, "CONFIRMAR")
                 if (confirm != null && executeAction(confirm, SkipAction.CLICK, nodeFirst = true) != null) {
                     taps++
-                    Log.d(TAG, "close: confirm tapped")
+                    clog("CONFIRMAR tocado")
                 }
             }
         }
+        clog("FIN: $taps toques")
         return taps
     }
 
@@ -289,9 +358,10 @@ class SkipAdsService : AccessibilityService() {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
                     val distance = kotlin.math.abs(rect.exactCenterY() - labelY)
-                    if (!rect.isEmpty && rect.exactCenterX() >= minX && distance <= maxDistance &&
-                        distance < bestDistance && safeTapPoint(node) != null
-                    ) {
+                    val ok = !rect.isEmpty && rect.exactCenterX() >= minX && distance <= maxDistance &&
+                        safeTapPoint(node) != null
+                    clog("candidato menu ${describe(node)} dist=${distance.toInt()} ${if (ok) "OK" else "descartado"}")
+                    if (ok && distance < bestDistance) {
                         best = node
                         bestDistance = distance
                     }
@@ -311,16 +381,24 @@ class SkipAdsService : AccessibilityService() {
         pkgName: String,
         patterns: List<Regex>,
         seen: Set<String>,
-        timeoutMs: Long
+        timeoutMs: Long,
+        step: String
     ): AccessibilityNodeInfo? {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
+        var lastFresh = emptyList<LabelledNode>()
         while (SystemClock.uptimeMillis() < deadline) {
             val fresh = labelledNodes(pkgName).filter { it.key !in seen }
+            lastFresh = fresh
             for (pattern in patterns) {
-                fresh.firstOrNull { pattern.containsMatchIn(it.text) }?.let { return it.node }
+                fresh.firstOrNull { pattern.containsMatchIn(it.text) }?.let {
+                    clog("$step encontrado (${fresh.size} nodos nuevos)")
+                    return it.node
+                }
             }
             delay(90)
         }
+        clog("$step NO encontrado en ${timeoutMs}ms; nodos nuevos=${lastFresh.size}")
+        lastFresh.take(14).forEach { clog("  nuevo: ${it.key}") }
         return null
     }
 
@@ -387,13 +465,19 @@ class SkipAdsService : AccessibilityService() {
                         if (target.isClickable && target.isVisibleToUser &&
                             target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                         ) {
+                            if (tracing) clog("clic de nodo ok en ${describe(target)}")
                             return "Accesibilidad"
                         }
                         current = target.parent
                     }
                 }
 
-                val point = safeTapPoint(node) ?: return null
+                val point = safeTapPoint(node)
+                if (point == null) {
+                    if (tracing) clog("toque cancelado: nodo fuera de zona segura ${describe(node)}")
+                    return null
+                }
+                if (tracing) clog("toque por coordenadas (${point.first.toInt()},${point.second.toInt()}) shizuku=$preferShizuku")
                 if (preferShizuku && ShizukuController.injectTap(point.first, point.second)) {
                     return "Shizuku Binder"
                 }
@@ -474,6 +558,8 @@ class SkipAdsService : AccessibilityService() {
             repository.setServiceConnected(false)
         }
         runCatching { unregisterReceiver(ruleReceiver) }
+        overlayView?.let { v -> runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v) } }
+        overlayView = null
         serviceScope.cancel()
     }
 

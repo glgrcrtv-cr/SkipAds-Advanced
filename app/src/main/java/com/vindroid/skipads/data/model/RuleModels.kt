@@ -117,5 +117,6 @@ data class EngineSettings(
     val cooldownMs: Long = 1200L,
     val gestureDurationMs: Long = 110L,
     val scrollSwipeEnabled: Boolean = true,
-    val closeSequenceEnabled: Boolean = true
+    val closeSequenceEnabled: Boolean = true,
+    val closeLogOverlay: Boolean = false
 )
