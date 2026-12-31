@@ -165,13 +165,16 @@ object ShizukuController {
         endX: Float,
         endY: Float,
         durationMs: Long = 120L,
-        steps: Int = 6
+        steps: Int = 6,
+        // >= 0: finish on the exact end point and hold still this long before lifting, so the list
+        // stops there instead of flinging past it (used for the per-ad exact scroll).
+        holdBeforeUpMs: Long = -1L
     ): Boolean {
         if (!isReady()) return false
         if (!startX.isFinite() || !startY.isFinite() || !endX.isFinite() || !endY.isFinite()) return false
         if (startX < 0f || startY < 0f || endX < 0f || endY < 0f) return false
 
-        val safeSteps = steps.coerceIn(3, 12)
+        val safeSteps = steps.coerceIn(3, 16)
         val safeDuration = durationMs.coerceIn(60L, 350L)
         val stepDelay = (safeDuration / safeSteps).coerceAtLeast(1L)
         return runCatching {
@@ -203,7 +206,13 @@ object ShizukuController {
                     downTime
                 )
             }
-            Thread.sleep(stepDelay)
+            if (holdBeforeUpMs >= 0L) {
+                Thread.sleep(stepDelay)
+                inject(MotionEvent.ACTION_MOVE, endX, endY, downTime)
+                Thread.sleep(holdBeforeUpMs)
+            } else {
+                Thread.sleep(stepDelay)
+            }
             inject(MotionEvent.ACTION_UP, endX, endY, downTime)
         }.onFailure {
             Log.w(TAG, "Shizuku swipe injection failed, falling back: ${it.message}")

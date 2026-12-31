@@ -96,6 +96,7 @@ class RuleRepository private constructor(context: Context) {
             .putBoolean(KEY_SCROLL_SWIPE, updated.scrollSwipeEnabled)
             .putBoolean(KEY_CLOSE_SEQUENCE, updated.closeSequenceEnabled)
             .putBoolean(KEY_CLOSE_LOG_OVERLAY, updated.closeLogOverlay)
+            .putBoolean(KEY_AD_COVER, updated.adCoverEnabled)
             .apply()
     }
 
@@ -362,6 +363,7 @@ class RuleRepository private constructor(context: Context) {
             .putBoolean(KEY_SCROLL_SWIPE, defaults.scrollSwipeEnabled)
             .putBoolean(KEY_CLOSE_SEQUENCE, defaults.closeSequenceEnabled)
             .putBoolean(KEY_CLOSE_LOG_OVERLAY, defaults.closeLogOverlay)
+            .putBoolean(KEY_AD_COVER, defaults.adCoverEnabled)
             .apply()
     }
 
@@ -443,7 +445,8 @@ class RuleRepository private constructor(context: Context) {
             gestureDurationMs = prefs.getLong(KEY_GESTURE_DURATION, 70L),
             scrollSwipeEnabled = prefs.getBoolean(KEY_SCROLL_SWIPE, true),
             closeSequenceEnabled = prefs.getBoolean(KEY_CLOSE_SEQUENCE, true),
-            closeLogOverlay = prefs.getBoolean(KEY_CLOSE_LOG_OVERLAY, false)
+            closeLogOverlay = prefs.getBoolean(KEY_CLOSE_LOG_OVERLAY, false),
+            adCoverEnabled = prefs.getBoolean(KEY_AD_COVER, false)
         )
     }
 
@@ -534,6 +537,7 @@ class RuleRepository private constructor(context: Context) {
         private val SPONSORED_LABEL = Regex("^(patrocinado|sponsored|publicidad)$", RegexOption.IGNORE_CASE)
         private const val KEY_CLOSE_SEQUENCE = "close_sequence_v1"
         private const val KEY_CLOSE_LOG_OVERLAY = "close_log_overlay_v1"
+        private const val KEY_AD_COVER = "ad_cover_v1"
         private const val KEY_TOTAL_SKIPS = "total_skips_v2"
         private const val KEY_LOGS_JSON = "logs_json_v2"
         private const val KEY_LAST_SOURCE = "last_source_v2"

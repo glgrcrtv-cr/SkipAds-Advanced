@@ -118,5 +118,6 @@ data class EngineSettings(
     val gestureDurationMs: Long = 70L,
     val scrollSwipeEnabled: Boolean = true,
     val closeSequenceEnabled: Boolean = true,
-    val closeLogOverlay: Boolean = false
+    val closeLogOverlay: Boolean = false,
+    val adCoverEnabled: Boolean = false
 )

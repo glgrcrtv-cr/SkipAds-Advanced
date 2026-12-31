@@ -9,6 +9,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Path
 import android.graphics.Rect
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import android.content.res.Configuration
+import android.view.Display
+import android.os.Build
+import android.graphics.Bitmap
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.widget.TextView
@@ -251,6 +257,8 @@ class SkipAdsService : AccessibilityService() {
      * (menu -> "Ocultar anuncio" -> reason). If any step is missing the menu is dismissed and the
      * swipe is used as a fallback so the ad is still skipped.
      */
+    private val cover by lazy { AdCover(this) }
+
     private suspend fun performMatchedAction(
         label: AccessibilityNodeInfo,
         action: SkipAction,
@@ -258,18 +266,176 @@ class SkipAdsService : AccessibilityService() {
     ): Pair<String?, SkipAction> {
         val settings = repository.settings.value
         if (SystemClock.uptimeMillis() < (sequenceQuietUntil[pkgName] ?: 0L)) return null to action
-        if ((action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT) && settings.closeSequenceEnabled) {
-            val taps = runCloseSequence(label, pkgName)
-            if (taps < 0) return null to action
-            if (taps > 0) {
-                // The "Publicidad" label can linger on the "anuncio oculto" placeholder: stay quiet a while.
-                sequenceQuietUntil[pkgName] = SystemClock.uptimeMillis() + 3_500L
-                return "Secuencia ($taps toques)" to SkipAction.CLOSE_AD
-            }
+        val isAdAction = action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT
+        val card = if (isAdAction) findAdCard(label) else null
+        if (isAdAction) {
+            CloseLog.add(if (card != null) "tarjeta ${card.first.flattenToString()} lista ${card.second.flattenToString()}" else "tarjeta: sin lista desplazable (deslizo como antes)")
         }
-        val fallback = if (action == SkipAction.CLOSE_AD) SkipAction.SCROLL_NEXT else action
-        if (settings.closeSequenceEnabled) CloseLog.add("respaldo: $fallback")
-        return executeAction(label, fallback) to fallback
+
+        var covered = false
+        if (settings.adCoverEnabled && card != null) {
+            val color = sampleBackground(card.first, pkgName)
+            withContext(Dispatchers.Main) { cover.show(card.first, color) }
+            covered = true
+            CloseLog.add("cubierta #${Integer.toHexString(color)}")
+        }
+        var coverHandled = false
+        try {
+            if (isAdAction && settings.closeSequenceEnabled) {
+                val taps = runCloseSequence(label, pkgName)
+                if (taps < 0) return null to action
+                if (taps > 0) {
+                    // The "Publicidad" label can linger on the "anuncio oculto" placeholder: stay quiet a while.
+                    sequenceQuietUntil[pkgName] = SystemClock.uptimeMillis() + 3_500L
+                    if (covered) {
+                        coverHandled = true
+                        serviceScope.launch { fadeCoverWhenGone(label) }
+                    }
+                    return "Secuencia ($taps toques)" to SkipAction.CLOSE_AD
+                }
+            }
+            val fallback = if (action == SkipAction.CLOSE_AD) SkipAction.SCROLL_NEXT else action
+            if (settings.closeSequenceEnabled) CloseLog.add("respaldo: $fallback")
+            if (fallback == SkipAction.SCROLL_NEXT && card != null) {
+                val exact = scrollPastAd(card, covered)
+                if (exact != null) {
+                    coverHandled = true
+                    return exact to fallback
+                }
+            }
+            return executeAction(label, fallback) to fallback
+        } finally {
+            if (covered && !coverHandled) withContext(Dispatchers.Main) { cover.fadeOut() }
+        }
+    }
+
+    /** Card = the direct child of the vertical list that holds the ad label; second = the list. */
+    private fun findAdCard(label: AccessibilityNodeInfo): Pair<Rect, Rect>? {
+        val m = resources.displayMetrics
+        var child = label
+        var parent = label.parent
+        var depth = 0
+        while (parent != null && depth < 25) {
+            if (parent.isScrollable) {
+                val scroller = Rect()
+                parent.getBoundsInScreen(scroller)
+                if (scroller.height() >= m.heightPixels * 0.5f && scroller.width() >= m.widthPixels * 0.9f) {
+                    val card = Rect()
+                    child.getBoundsInScreen(card)
+                    if (card.height() >= 100 && card.intersect(scroller)) return card to scroller
+                }
+            }
+            child = parent
+            parent = parent.parent
+            depth++
+        }
+        return null
+    }
+
+    /**
+     * Scrolls exactly the height of this ad (list top reaches the ad's bottom edge), holding still
+     * before lifting so the list does not fling past it. Full-page cards (Reels) use a normal swipe.
+     */
+    private suspend fun scrollPastAd(card: Pair<Rect, Rect>, covered: Boolean): String? {
+        val settings = repository.settings.value
+        if (!settings.scrollSwipeEnabled) return null
+        val (adRect, scroller) = card
+        val pager = adRect.height() >= scroller.height() * 0.9f
+        val x = scroller.exactCenterX()
+        val startY: Float
+        val endY: Float
+        val duration: Long
+        val hold: Long
+        if (pager) {
+            startY = scroller.top + scroller.height() * 0.76f
+            endY = scroller.top + scroller.height() * 0.24f
+            duration = settings.gestureDurationMs
+            hold = -1L
+        } else {
+            val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+            val margin = 24f
+            // The first `slop` pixels of a drag do not scroll the list, so they are added on top.
+            var distance = (adRect.bottom - scroller.top + 6).toFloat().coerceIn(120f, scroller.height() * 0.85f)
+            val start = (scroller.top + distance + slop + margin).coerceAtMost(scroller.bottom - margin)
+            distance = (start - slop - (scroller.top + margin)).coerceAtMost(distance)
+            startY = start
+            endY = start - distance - slop
+            duration = (distance / 2.5f).toLong().coerceIn(120L, 380L)
+            hold = 60L
+            CloseLog.add("scroll exacto dy=${distance.toInt()}px dur=${duration}ms")
+        }
+        val travelled = startY - endY
+        if (covered) withContext(Dispatchers.Main) { cover.slideUpAndHide(if (pager) 0f else travelled, duration) }
+
+        val preferShizuku = settings.touchMode == TouchEngineMode.SHIZUKU ||
+            (settings.touchMode == TouchEngineMode.AUTO && ShizukuController.isReady())
+        if (preferShizuku && ShizukuController.injectSwipe(x, startY, x, endY, duration, 10, hold)) {
+            return "Shizuku Binder (scroll exacto)"
+        }
+        if (settings.touchMode != TouchEngineMode.SHIZUKU && dispatchSwipeGesture(x, startY, x, endY, duration + 60L)) {
+            return "Accesibilidad (scroll exacto)"
+        }
+        if (covered) withContext(Dispatchers.Main) { cover.fadeOut() }
+        return null
+    }
+
+    private suspend fun fadeCoverWhenGone(label: AccessibilityNodeInfo) {
+        val deadline = SystemClock.uptimeMillis() + 900L
+        while (SystemClock.uptimeMillis() < deadline) {
+            val gone = !runCatching { label.refresh() && label.isVisibleToUser }.getOrDefault(false)
+            if (gone) break
+            withTimeoutOrNull(30L) { uiSignal.receive() }
+        }
+        withContext(Dispatchers.Main) { cover.fadeOut() }
+    }
+
+    /** Real background next to the card (screenshot, API 30+); theme-based guess otherwise. */
+    private suspend fun sampleBackground(card: Rect, pkgName: String): Int {
+        val fallback = fallbackBackground(pkgName)
+        if (Build.VERSION.SDK_INT < 30) return fallback
+        val m = resources.displayMetrics
+        if (card.height() >= m.heightPixels * 0.9f) return 0xFF000000.toInt() // full-page Reel
+        return withTimeoutOrNull(180L) {
+            suspendCancellableCoroutine<Int> { cont ->
+                try {
+                    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                            val color = runCatching {
+                                val hb = result.hardwareBuffer
+                                val hw = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
+                                val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                                hb.close()
+                                val px = ArrayList<Pair<Int, Int>>()
+                                // Gap above / below the card shows the feed background; card interior is last resort.
+                                px.add(6 to card.top - 3)
+                                px.add(6 to card.bottom + 3)
+                                px.add(6 to card.top + 6)
+                                px.firstNotNullOfOrNull { (x, y) ->
+                                    if (soft != null && x in 0 until soft.width && y in 0 until soft.height) soft.getPixel(x, y) else null
+                                }
+                            }.getOrNull()
+                            if (cont.isActive) cont.resumeWith(Result.success(color ?: fallback))
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) cont.resumeWith(Result.success(fallback))
+                        }
+                    })
+                } catch (t: Throwable) {
+                    if (cont.isActive) cont.resumeWith(Result.success(fallback))
+                }
+            }
+        } ?: fallback
+    }
+
+    private fun fallbackBackground(pkgName: String): Int {
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        return when {
+            pkgName.contains("facebook") -> if (night) 0xFF18191A.toInt() else 0xFFF0F2F5.toInt()
+            pkgName.contains("instagram") -> if (night) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+            pkgName.contains("youtube") -> if (night) 0xFF0F0F0F.toInt() else 0xFFFFFFFF.toInt()
+            else -> if (night) 0xFF202124.toInt() else 0xFFFFFFFF.toInt()
+        }
     }
 
     private val nearMissSeen = ConcurrentHashMap<String, Long>()
@@ -625,6 +791,7 @@ class SkipAdsService : AccessibilityService() {
         runCatching { unregisterReceiver(ruleReceiver) }
         overlayView?.let { v -> runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v) } }
         overlayView = null
+        runCatching { cover.hideNow() }
         serviceScope.cancel()
     }
 
