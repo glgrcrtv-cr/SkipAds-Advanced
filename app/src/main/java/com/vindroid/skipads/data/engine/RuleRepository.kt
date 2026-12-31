@@ -437,10 +437,10 @@ class RuleRepository private constructor(context: Context) {
     private fun loadSettings(): EngineSettings {
         return EngineSettings(
             touchMode = TouchEngineMode.fromId(prefs.getString(KEY_TOUCH_MODE, TouchEngineMode.AUTO.id)),
-            retryDelayMs = prefs.getLong(KEY_RETRY_DELAY, 180L),
+            retryDelayMs = prefs.getLong(KEY_RETRY_DELAY, 80L),
             maxRetries = prefs.getInt(KEY_MAX_RETRIES, 8),
-            cooldownMs = prefs.getLong(KEY_COOLDOWN, 1200L),
-            gestureDurationMs = prefs.getLong(KEY_GESTURE_DURATION, 110L),
+            cooldownMs = prefs.getLong(KEY_COOLDOWN, 600L),
+            gestureDurationMs = prefs.getLong(KEY_GESTURE_DURATION, 70L),
             scrollSwipeEnabled = prefs.getBoolean(KEY_SCROLL_SWIPE, true),
             closeSequenceEnabled = prefs.getBoolean(KEY_CLOSE_SEQUENCE, true),
             closeLogOverlay = prefs.getBoolean(KEY_CLOSE_LOG_OVERLAY, false)

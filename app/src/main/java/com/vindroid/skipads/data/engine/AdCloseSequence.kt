@@ -43,5 +43,5 @@ object AdCloseSequence {
     const val REASON_TIMEOUT_MS = 1_500L
     const val CONFIRM_TIMEOUT_MS = 700L
     const val MAX_ANCESTOR_LEVELS = 12
-    const val MAX_NODES_PER_SEARCH = 1_500
+    const val MAX_NODES_PER_SEARCH = 800
 }

@@ -112,10 +112,10 @@ data class SkipEventLog(
 
 data class EngineSettings(
     val touchMode: TouchEngineMode = TouchEngineMode.AUTO,
-    val retryDelayMs: Long = 180L,
+    val retryDelayMs: Long = 80L,
     val maxRetries: Int = 8,
-    val cooldownMs: Long = 1200L,
-    val gestureDurationMs: Long = 110L,
+    val cooldownMs: Long = 600L,
+    val gestureDurationMs: Long = 70L,
     val scrollSwipeEnabled: Boolean = true,
     val closeSequenceEnabled: Boolean = true,
     val closeLogOverlay: Boolean = false

@@ -32,6 +32,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -45,6 +47,8 @@ class SkipAdsService : AccessibilityService() {
     private val pendingTrailingScan = ConcurrentHashMap<String, Boolean>()
     // One scan/action at a time per package: overlapping events used to match the same ad twice.
     private val busyPackages = ConcurrentHashMap<String, Boolean>()
+    // Wakes the close sequence the moment the UI changes instead of polling on a timer.
+    private val uiSignal = Channel<Unit>(Channel.CONFLATED)
     private val sequenceQuietUntil = ConcurrentHashMap<String, Long>()
 
     private val ruleReceiver = object : BroadcastReceiver() {
@@ -113,6 +117,7 @@ class SkipAdsService : AccessibilityService() {
         if (event == null || !::repository.isInitialized) return
         val pkgName = event.packageName?.toString()?.lowercase().orEmpty()
         if (pkgName.isEmpty() || pkgName == packageName) return
+        if (busyPackages.containsKey(pkgName)) uiSignal.trySend(Unit)
 
         val settings = repository.settings.value
         val now = System.currentTimeMillis()
@@ -327,18 +332,18 @@ class SkipAdsService : AccessibilityService() {
         // Only nodes that appear AFTER a tap are valid targets for the next step, so text that was
         // already in the feed ("Cerrar", "Listo", other posts' menus...) can never be tapped by mistake.
         clog("menu elegido ${describe(menu)}")
-        var seen = labelledNodes(pkgName).map { it.key }.toHashSet()
+        val windowsBefore = windows?.size ?: 0
+        var seen = labelledNodes(pkgName, AdCloseSequence.HIDE).map { it.key }.toHashSet()
         if (executeAction(menu, SkipAction.CLICK, nodeFirst = true) == null) {
             clog("menu tap failed")
             return 0
         }
         clog("menu tocado, esperando opciones nuevas...")
-        delay(200)
 
         val hide = awaitNew(pkgName, AdCloseSequence.HIDE, seen, AdCloseSequence.MENU_TIMEOUT_MS, "HIDE")
         if (hide == null) {
             // Back only when the tap really opened something; otherwise Back would leave the feed.
-            if (labelledNodes(pkgName).any { it.key !in seen }) {
+            if ((windows?.size ?: 0) > windowsBefore) {
                 clog("hide option not found, closing menu")
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 delay(150)
@@ -347,7 +352,7 @@ class SkipAdsService : AccessibilityService() {
             }
             return 0
         }
-        seen = labelledNodes(pkgName).map { it.key }.toHashSet()
+        seen = labelledNodes(pkgName, AdCloseSequence.REASON + AdCloseSequence.CONFIRM).map { it.key }.toHashSet()
         if (executeAction(hide, SkipAction.CLICK, nodeFirst = true) == null) {
             clog("hide tap failed")
             performGlobalAction(GLOBAL_ACTION_BACK)
@@ -362,7 +367,7 @@ class SkipAdsService : AccessibilityService() {
         if (next != null) {
             val nextText = (next.text ?: next.contentDescription)?.toString().orEmpty()
             val isReason = AdCloseSequence.REASON.any { it.containsMatchIn(nextText) }
-            seen = labelledNodes(pkgName).map { it.key }.toHashSet()
+            seen = labelledNodes(pkgName, AdCloseSequence.CONFIRM).map { it.key }.toHashSet()
             if (executeAction(next, SkipAction.CLICK, nodeFirst = true) != null) {
                 taps++
                 clog((if (isReason) "MOTIVO" else "CERRAR") + " tocado ${describe(next)}")
@@ -439,27 +444,29 @@ class SkipAdsService : AccessibilityService() {
         timeoutMs: Long,
         step: String
     ): AccessibilityNodeInfo? {
-        val deadline = SystemClock.uptimeMillis() + timeoutMs
-        var lastFresh = emptyList<LabelledNode>()
-        while (SystemClock.uptimeMillis() < deadline) {
-            val fresh = labelledNodes(pkgName).filter { it.key !in seen }
-            lastFresh = fresh
+        val start = SystemClock.uptimeMillis()
+        val deadline = start + timeoutMs
+        while (true) {
+            val fresh = labelledNodes(pkgName, patterns).filter { it.key !in seen }
             for (pattern in patterns) {
                 fresh.firstOrNull { pattern.containsMatchIn(it.text) }?.let {
-                    clog("$step encontrado (${fresh.size} nodos nuevos)")
+                    clog("$step encontrado en ${SystemClock.uptimeMillis() - start}ms")
                     return it.node
                 }
             }
-            delay(90)
+            val remaining = deadline - SystemClock.uptimeMillis()
+            if (remaining <= 0) break
+            // Wake on the next UI event; poll at most every 25 ms in case an event is missed.
+            withTimeoutOrNull(minOf(25L, remaining)) { uiSignal.receive() }
         }
-        clog("$step NO encontrado en ${timeoutMs}ms; nodos nuevos=${lastFresh.size}")
+        clog("$step NO encontrado en ${timeoutMs}ms")
         clog("  ventanas: " + (windows?.joinToString { "${it.root?.packageName}/${it.type}" } ?: "ninguna"))
-        lastFresh.take(14).forEach { clog("  nuevo: ${it.key}") }
+        labelledNodes(pkgName, null).take(20).forEach { clog("  visto: ${it.key}") }
         return null
     }
 
     /** Visible labelled nodes of the app across its windows (popups and bottom sheets included). */
-    private fun labelledNodes(pkgName: String): List<LabelledNode> {
+    private fun labelledNodes(pkgName: String, only: List<Regex>? = null): List<LabelledNode> {
         val roots = ArrayList<AccessibilityNodeInfo>()
         rootInActiveWindow?.let { roots.add(it) }
         windows?.forEach { window -> window.root?.let { roots.add(it) } }
@@ -476,7 +483,8 @@ class SkipAdsService : AccessibilityService() {
                 inspected++
                 if (!node.isVisibleToUser) continue
                 val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
-                if (text.isNotEmpty() && text.length <= 80) {
+                // Bounds cost a Binder call per node, so they are read only for texts that can matter.
+                if (text.isNotEmpty() && text.length <= 80 && (only == null || only.any { it.containsMatchIn(text) })) {
                     node.getBoundsInScreen(rect)
                     result.add(LabelledNode(node, text, "$text|${rect.flattenToString()}"))
                 }
@@ -535,7 +543,7 @@ class SkipAdsService : AccessibilityService() {
                     return null
                 }
                 if (tracing) clog("toque por coordenadas (${point.first.toInt()},${point.second.toInt()}) shizuku=$preferShizuku")
-                if (preferShizuku && ShizukuController.injectTap(point.first, point.second)) {
+                if (preferShizuku && ShizukuController.injectTap(point.first, point.second, 12L)) {
                     return "Shizuku Binder"
                 }
                 if (!allowAccessibilityFallback) return null
