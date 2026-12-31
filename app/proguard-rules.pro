@@ -19,3 +19,5 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# JNI: keep the native core bridge and its method names
+-keep class com.vindroid.skipads.nativecore.NativeCore { *; }

@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.vindroid.skipads.data.engine.DnsBlocklist
 import com.vindroid.skipads.data.engine.RuleRepository
+import com.vindroid.skipads.nativecore.NativeCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -84,6 +85,8 @@ class DnsFilterVpnService : VpnService() {
 
     @Volatile private var running = false
     @Volatile private var blocklist: DnsBlocklist = DnsBlocklist.EMPTY
+    // Handle of the Rust blocklist (0 = use the Kotlin one).
+    @Volatile private var nativeDns: Long = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -126,9 +129,18 @@ class DnsFilterVpnService : VpnService() {
         val repository = RuleRepository.getInstance(this)
         scope.launch {
             repository.customFilters.collect { rules ->
-                val built = DnsBlocklist.build(rules)
-                blocklist = built
-                DnsFilterState.setRuleCount(built.ruleCount)
+                val handle = if (NativeCore.available) NativeCore.buildDnsBlocklist(rules) else 0L
+                if (handle != 0L) {
+                    val old = nativeDns
+                    nativeDns = handle
+                    if (old != 0L) NativeCore.nativeDnsFree(old)
+                    DnsFilterState.setRuleCount(NativeCore.nativeDnsRuleCount(handle))
+                } else {
+                    val built = DnsBlocklist.build(rules)
+                    blocklist = built
+                    nativeDns = 0L
+                    DnsFilterState.setRuleCount(built.ruleCount)
+                }
             }
         }
 
@@ -152,6 +164,39 @@ class DnsFilterVpnService : VpnService() {
     }
 
     private fun handlePacket(pkt: ByteArray) {
+        val handle = nativeDns
+        if (handle != 0L) {
+            handlePacketNative(handle, pkt)
+            return
+        }
+        handlePacketKotlin(pkt)
+    }
+
+    /** Rust path: parsing, blocklist lookup, NXDOMAIN and reply packets are built natively. */
+    private fun handlePacketNative(handle: Long, pkt: ByteArray) {
+        val out = NativeCore.nativeDnsProcess(handle, pkt, pkt.size) ?: return
+        when (out[0].toInt()) {
+            1 -> {
+                val hostLength = ((out[1].toInt() and 0xFF) shl 8) or (out[2].toInt() and 0xFF)
+                val host = String(out, 3, hostLength, Charsets.UTF_8)
+                DnsFilterState.countQuery()
+                DnsFilterState.countBlocked(host)
+                Log.d(TAG, "blocked $host")
+                val response = out.copyOfRange(3 + hostLength, out.size)
+                synchronized(outputLock) { output?.write(response) }
+            }
+            2 -> {
+                DnsFilterState.countQuery()
+                val srcIp = out.copyOfRange(1, 5)
+                val srcPort = ((out[5].toInt() and 0xFF) shl 8) or (out[6].toInt() and 0xFF)
+                val reply = forward(out.copyOfRange(7, out.size)) ?: return
+                val response = NativeCore.nativeBuildReply(srcIp, srcPort, reply, reply.size) ?: return
+                synchronized(outputLock) { output?.write(response) }
+            }
+        }
+    }
+
+    private fun handlePacketKotlin(pkt: ByteArray) {
         if (pkt.size < 28 || (pkt[0].toInt() shr 4) != 4) return
         val ihl = (pkt[0].toInt() and 0x0F) * 4
         if (ihl < 20 || pkt.size < ihl + 8) return
@@ -281,6 +326,9 @@ class DnsFilterVpnService : VpnService() {
 
     private fun stopFilter() {
         running = false
+        val dnsHandle = nativeDns
+        nativeDns = 0L
+        if (dnsHandle != 0L) NativeCore.nativeDnsFree(dnsHandle)
         runCatching { tun?.close() }
         tun = null
         output = null

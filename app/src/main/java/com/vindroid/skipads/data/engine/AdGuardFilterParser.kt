@@ -4,6 +4,7 @@ import com.vindroid.skipads.data.model.FilterRuleType
 import com.vindroid.skipads.data.model.MatchResult
 import com.vindroid.skipads.data.model.ParsedFilterRule
 import com.vindroid.skipads.data.model.SkipAction
+import com.vindroid.skipads.nativecore.NativeCore
 import java.util.regex.PatternSyntaxException
 
 /**
@@ -44,6 +45,14 @@ object AdGuardFilterParser {
     }
 
     fun parseLine(originalLine: String): ParsedFilterRule {
+        if (NativeCore.available) {
+            NativeCore.parseLine(originalLine)?.let { return it }
+        }
+        return parseLineKotlin(originalLine)
+    }
+
+    /** Original Kotlin parser, kept as the fallback when the native core cannot be loaded. */
+    private fun parseLineKotlin(originalLine: String): ParsedFilterRule {
         val trimmed = originalLine.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("!") || (trimmed.startsWith("#") && !trimmed.startsWith("##") && !trimmed.startsWith("#@#"))) {
             return ParsedFilterRule(raw = trimmed, type = FilterRuleType.COMMENT, pattern = "")
@@ -189,6 +198,17 @@ object AdGuardFilterParser {
     }
 
     fun matchText(
+        rules: List<ParsedFilterRule>,
+        candidateText: String,
+        packageName: String
+    ): MatchResult {
+        if (NativeCore.available) {
+            return NativeCore.matchText(rules, candidateText, packageName)
+        }
+        return matchTextKotlin(rules, candidateText, packageName)
+    }
+
+    private fun matchTextKotlin(
         rules: List<ParsedFilterRule>,
         candidateText: String,
         packageName: String
