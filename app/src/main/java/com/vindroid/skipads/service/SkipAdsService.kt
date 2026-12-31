@@ -274,10 +274,13 @@ class SkipAdsService : AccessibilityService() {
 
         var covered = false
         if (settings.adCoverEnabled && card != null) {
-            val color = sampleBackground(card.first, pkgName)
-            withContext(Dispatchers.Main) { cover.show(card.first, color) }
+            val (color, snapshot) = captureAd(card.first, pkgName)
+            withContext(Dispatchers.Main) {
+                cover.show(card.first, color, snapshot)
+                if (snapshot != null) cover.fold(FOLD_MS)
+            }
             covered = true
-            CloseLog.add("cubierta #${Integer.toHexString(color)}")
+            CloseLog.add("cubierta #${Integer.toHexString(color)} snapshot=${snapshot != null}")
         }
         var coverHandled = false
         try {
@@ -389,43 +392,51 @@ class SkipAdsService : AccessibilityService() {
         withContext(Dispatchers.Main) { cover.fadeOut() }
     }
 
-    /** Real background next to the card (screenshot, API 30+); theme-based guess otherwise. */
-    private suspend fun sampleBackground(card: Rect, pkgName: String): Int {
+    /**
+     * One screenshot gives both the feed background colour (pixel next to the card) and a bitmap of
+     * the card itself. Needs API 30+ and the screenshot capability; otherwise a theme-based colour
+     * and no snapshot are returned and the overlay is a plain fill.
+     */
+    private suspend fun captureAd(card: Rect, pkgName: String): Pair<Int, Bitmap?> {
         val fallback = fallbackBackground(pkgName)
-        if (Build.VERSION.SDK_INT < 30) return fallback
+        if (Build.VERSION.SDK_INT < 30) return fallback to null
         val m = resources.displayMetrics
-        if (card.height() >= m.heightPixels * 0.9f) return 0xFF000000.toInt() // full-page Reel
-        return withTimeoutOrNull(180L) {
-            suspendCancellableCoroutine<Int> { cont ->
+        if (card.height() >= m.heightPixels * 0.9f) return 0xFF000000.toInt() to null // full-page Reel
+        return withTimeoutOrNull(250L) {
+            suspendCancellableCoroutine<Pair<Int, Bitmap?>> { cont ->
                 try {
                     takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                         override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                            val color = runCatching {
+                            val out = runCatching {
                                 val hb = result.hardwareBuffer
                                 val hw = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
                                 val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
                                 hb.close()
-                                val px = ArrayList<Pair<Int, Int>>()
-                                // Gap above / below the card shows the feed background; card interior is last resort.
-                                px.add(6 to card.top - 3)
-                                px.add(6 to card.bottom + 3)
-                                px.add(6 to card.top + 6)
-                                px.firstNotNullOfOrNull { (x, y) ->
-                                    if (soft != null && x in 0 until soft.width && y in 0 until soft.height) soft.getPixel(x, y) else null
-                                }
-                            }.getOrNull()
-                            if (cont.isActive) cont.resumeWith(Result.success(color ?: fallback))
+                                if (soft == null) return@runCatching fallback to null
+                                // Gap above / below the card shows the feed background.
+                                val candidates = listOf(6 to card.top - 3, 6 to card.bottom + 3, 6 to card.top + 6)
+                                val color = candidates.firstNotNullOfOrNull { (x, y) ->
+                                    if (x in 0 until soft.width && y in 0 until soft.height) soft.getPixel(x, y) else null
+                                } ?: fallback
+                                val l = card.left.coerceIn(0, soft.width - 1)
+                                val t = card.top.coerceIn(0, soft.height - 1)
+                                val w = card.width().coerceAtMost(soft.width - l)
+                                val h = card.height().coerceAtMost(soft.height - t)
+                                val crop = if (w > 8 && h > 8) Bitmap.createBitmap(soft, l, t, w, h) else null
+                                color to crop
+                            }.getOrDefault(fallback to null)
+                            if (cont.isActive) cont.resumeWith(Result.success(out))
                         }
 
                         override fun onFailure(errorCode: Int) {
-                            if (cont.isActive) cont.resumeWith(Result.success(fallback))
+                            if (cont.isActive) cont.resumeWith(Result.success(fallback to null))
                         }
                     })
                 } catch (t: Throwable) {
-                    if (cont.isActive) cont.resumeWith(Result.success(fallback))
+                    if (cont.isActive) cont.resumeWith(Result.success(fallback to null))
                 }
             }
-        } ?: fallback
+        } ?: (fallback to null)
     }
 
     private fun fallbackBackground(pkgName: String): Int {
@@ -798,6 +809,7 @@ class SkipAdsService : AccessibilityService() {
     companion object {
         private const val TAG = "SkipAds.Service"
         private const val MAX_NODES_PER_SCAN = 2500
+        private const val FOLD_MS = 300L
         private const val SCAN_BUDGET_NANOS = 150_000_000L
         private const val DEBUG_SCAN = false
     }

@@ -207,7 +207,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Tapa la tarjeta del anuncio con el color del fondo mientras se cierra y la desliza exactamente su altura. Solo es visual.",
+                                text = "El anuncio se pliega hacia arriba y desaparece mientras se cierra o se desliza exactamente su altura. Solo es visual.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
