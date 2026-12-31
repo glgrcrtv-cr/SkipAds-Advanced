@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import com.vindroid.skipads.data.engine.AdMemory
 import com.vindroid.skipads.data.engine.CloseLog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
@@ -125,6 +126,31 @@ fun SettingsScreen(
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("skipads-close-log", CloseLog.text()))
                     }) { Text("Copiar") }
                     TextButton(onClick = { CloseLog.clear() }) { Text("Limpiar") }
+                }
+            }
+        }
+
+        item {
+            val memorySize by AdMemory.size.collectAsState()
+            val context = LocalContext.current
+            AdMemory.init(context.applicationContext)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Memoria de anuncios cerrados ($memorySize)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Guarda cada anuncio saltado (cuenta, altura del post, tiempo). Se carga en RAM al iniciar el servicio y acelera la próxima vez que aparece.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("skipads-ad-memory", AdMemory.json()))
+                    }) { Text("Copiar JSON") }
+                    TextButton(onClick = { AdMemory.clear() }) { Text("Borrar") }
                 }
             }
         }

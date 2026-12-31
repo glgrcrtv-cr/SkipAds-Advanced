@@ -28,6 +28,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import com.vindroid.skipads.Constants
 import com.vindroid.skipads.data.engine.AdCloseSequence
+import com.vindroid.skipads.data.engine.AdMemory
 import com.vindroid.skipads.data.engine.CloseLog
 import com.vindroid.skipads.data.engine.RuleRepository
 import com.vindroid.skipads.data.model.SkipAction
@@ -70,6 +71,7 @@ class SkipAdsService : AccessibilityService() {
         super.onServiceConnected()
         repository = RuleRepository.getInstance(this)
         repository.setServiceConnected(true)
+        AdMemory.init(applicationContext)
         ShizukuController.registerListeners()
 
         val filter = IntentFilter(Constants.ACTION_RULE_UPDATE)
@@ -266,8 +268,13 @@ class SkipAdsService : AccessibilityService() {
     ): Pair<String?, SkipAction> {
         val settings = repository.settings.value
         if (SystemClock.uptimeMillis() < (sequenceQuietUntil[pkgName] ?: 0L)) return null to action
+        val t0 = SystemClock.uptimeMillis()
         val isAdAction = action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT
+        lastAdvertiser = ""
+        lastFullHeight = 0
         val card = if (isAdAction) findAdCard(label) else null
+        val advertiser = lastAdvertiser
+        val fullHeight = lastFullHeight
         if (isAdAction && card == null && cardPending) {
             CloseLog.add("esperando el cuerpo del anuncio")
             return null to action
@@ -300,6 +307,9 @@ class SkipAdsService : AccessibilityService() {
                         coverHandled = true
                         serviceScope.launch { fadeCoverWhenGone(label) }
                     }
+                    if (advertiser.isNotEmpty()) {
+                        AdMemory.record(pkgName, advertiser, "sequence", fullHeight, taps, SystemClock.uptimeMillis() - t0)
+                    }
                     return "Secuencia ($taps toques)" to SkipAction.CLOSE_AD
                 }
             }
@@ -309,6 +319,10 @@ class SkipAdsService : AccessibilityService() {
                 val exact = scrollPastAd(card, covered)
                 if (exact != null) {
                     coverHandled = true
+                    if (advertiser.isNotEmpty()) {
+                        AdMemory.record(pkgName, advertiser, "scroll", fullHeight, 0, SystemClock.uptimeMillis() - t0)
+                        CloseLog.add("memoria: guardado '$advertiser' (${AdMemory.size.value} anuncios)")
+                    }
                     return exact to fallback
                 }
             }
@@ -343,6 +357,30 @@ class SkipAdsService : AccessibilityService() {
         return false
     }
 
+    private var lastAdvertiser = ""
+    private var lastFullHeight = 0
+
+    /** Name of the account behind an ad, read from the first plain text of its header or media label. */
+    private fun advertiserOf(root: AccessibilityNodeInfo): String {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 40) {
+            val n = queue.removeFirst()
+            seen++
+            for (raw in listOf(n.text, n.contentDescription)) {
+                val t = raw?.toString()?.trim().orEmpty()
+                if (t.isEmpty()) continue
+                MEDIA_DESC_RE.find(t)?.let { return it.groupValues[1].trim().lowercase() }
+                if (t.length in 2..40 && '•' !in t && !AD_LABEL_RE.containsMatchIn(t) && !SKIP_TEXT_RE.matches(t)) {
+                    return t.lowercase()
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return ""
+    }
+
     /**
      * Instagram and Facebook split one post into several list items (header, media, action row,
      * caption). The ad is the union of those items, so the cover and the scroll distance use it.
@@ -361,7 +399,16 @@ class SkipAdsService : AccessibilityService() {
         while (start > 0 && nodeHeight(items[start - 1]) < small && hasText(items[start - 1], AD_LABEL_RE)) start--
         if (nodeHeight(item) < small && start == idx) {
             // Header only: the next item is its media. No next item means it is not laid out yet.
-            if (idx + 1 >= items.size) return null
+            if (idx + 1 >= items.size) {
+                val pkg = item.packageName?.toString().orEmpty()
+                val adv = advertiserOf(item)
+                val known = AdMemory.get(AdMemory.key(pkg, adv))
+                if (known == null || known.fullHeight <= 0) return null
+                CloseLog.add("memoria: '$adv' conocido (${known.hits} cierres), altura ${known.fullHeight}px")
+                lastAdvertiser = adv
+                lastFullHeight = known.fullHeight
+                return Rect(own.left, own.top, own.right, own.top + known.fullHeight)
+            }
             if (nodeHeight(items[idx + 1]) >= small || hasText(items[idx + 1], AD_LABEL_RE)) end = idx + 1
         }
         var i = end + 1
@@ -372,6 +419,8 @@ class SkipAdsService : AccessibilityService() {
         }
         val top = Rect().also { items[start].getBoundsInScreen(it) }
         val bottom = Rect().also { items[end].getBoundsInScreen(it) }
+        lastAdvertiser = advertiserOf(items[start]).ifEmpty { advertiserOf(item) }
+        lastFullHeight = bottom.bottom - top.top
         return Rect(own.left, top.top, own.right, bottom.bottom)
     }
 
@@ -877,6 +926,14 @@ class SkipAdsService : AccessibilityService() {
         private const val MAX_NODES_PER_SCAN = 2500
         private const val FOLD_MS = 300L
         private const val COVER_LEAD_MS = 140L
+        private val MEDIA_DESC_RE = Regex(
+            "^publicidad\\s+(?:foto|video|vídeo|reel|carrusel|photo)\\s+de\\s+(.+?)(?:,|$)",
+            RegexOption.IGNORE_CASE
+        )
+        private val SKIP_TEXT_RE = Regex(
+            "^(seguir|follow|siguiendo|following|más opciones|more options|menú.*|menu.*|me gusta|like)$",
+            RegexOption.IGNORE_CASE
+        )
         private val AD_LABEL_RE = Regex("^(publicidad|patrocinado|sponsored)\\b", RegexOption.IGNORE_CASE)
         private val POST_FOOTER_RE = Regex(
             "^(me gusta|like|comentar|comment|compartir|share|guardar|save|enviar|send|" +
