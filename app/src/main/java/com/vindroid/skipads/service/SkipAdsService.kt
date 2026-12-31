@@ -284,6 +284,8 @@ class SkipAdsService : AccessibilityService() {
                 if (snapshot != null && settings.adCoverEffect == "fold") cover.fold(FOLD_MS)
             }
             covered = true
+            // Let the compositor draw the cover before the list starts moving.
+            if (settings.adCoverEffect != "solid") delay(COVER_LEAD_MS)
             CloseLog.add("cubierta ${settings.adCoverEffect} #${Integer.toHexString(color)} snapshot=${snapshot != null}")
         }
         var coverHandled = false
@@ -874,6 +876,7 @@ class SkipAdsService : AccessibilityService() {
         private const val TAG = "SkipAds.Service"
         private const val MAX_NODES_PER_SCAN = 2500
         private const val FOLD_MS = 300L
+        private const val COVER_LEAD_MS = 140L
         private val AD_LABEL_RE = Regex("^(publicidad|patrocinado|sponsored)\\b", RegexOption.IGNORE_CASE)
         private val POST_FOOTER_RE = Regex(
             "^(me gusta|like|comentar|comment|compartir|share|guardar|save|enviar|send|" +

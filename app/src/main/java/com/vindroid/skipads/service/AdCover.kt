@@ -44,6 +44,8 @@ class AdCover(private val service: AccessibilityService) {
      * @param effect "fold" (snapshot folds up), "blur" (snapshot blurred, or blur-behind),
      *               "shimmer" (loading skeleton), "fade" (soft breathing tint), anything else = plain fill.
      */
+    private val BLUR_RADIUS = 48f
+
     fun show(rect: Rect, color: Int, snapshot: Bitmap?, effect: String = "fold") {
         hideNow()
         val layout = FrameLayout(service).apply { setBackgroundColor(color) }
@@ -68,15 +70,8 @@ class AdCover(private val service: AccessibilityService) {
             }
             layout.addView(img, FrameLayout.LayoutParams(rect.width(), rect.height()))
             if (effect == "blur" && Build.VERSION.SDK_INT >= 31) {
-                val target = img
-                ValueAnimator.ofFloat(0.5f, 40f).apply {
-                    duration = 220L
-                    addUpdateListener {
-                        val r = it.animatedValue as Float
-                        target.setRenderEffect(RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
-                    }
-                    start()
-                }
+                // Full strength from the first frame: the ad only stays on screen for a few hundred ms.
+                img?.setRenderEffect(RenderEffect.createBlurEffect(BLUR_RADIUS, BLUR_RADIUS, Shader.TileMode.CLAMP))
             }
         } else {
             layout.alpha = 0f
