@@ -36,6 +36,7 @@ object BuiltInPresets {
             regexPatterns = listOf(
                 """^(publicidad|patrocinado|sponsored)$""",
                 """^(.{1,80}[,.]\s*)?(publicidad|patrocinado|sponsored)\s*[•·].{0,60}$""",
+                """^publicidad\s+(foto|video|vídeo|reel|carrusel|photo)\b.{0,120}$""",
                 """^reel\s+de\s+.{1,60}\s+(publicidad|patrocinado|sponsored)\s*$""",
                 """^publicación\s+sugerida$"""
             ),
@@ -51,6 +52,7 @@ object BuiltInPresets {
             regexPatterns = listOf(
                 """^(publicidad|patrocinado|sponsored)$""",
                 """^(.{1,80}[,.]\s*)?(publicidad|patrocinado|sponsored)\s*[•·].{0,60}$""",
+                """^publicidad\s+(foto|video|vídeo|reel|carrusel|photo)\b.{0,120}$""",
                 """^reel\s+de\s+.{1,60}\s+(publicidad|patrocinado|sponsored)\s*$""",
                 """^(sugerencia\s+para\s+ti|suggested\s+for\s+you)$"""
             ),

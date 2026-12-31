@@ -268,6 +268,10 @@ class SkipAdsService : AccessibilityService() {
         if (SystemClock.uptimeMillis() < (sequenceQuietUntil[pkgName] ?: 0L)) return null to action
         val isAdAction = action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT
         val card = if (isAdAction) findAdCard(label) else null
+        if (isAdAction && card == null && cardPending) {
+            CloseLog.add("esperando el cuerpo del anuncio")
+            return null to action
+        }
         if (isAdAction) {
             CloseLog.add(if (card != null) "tarjeta ${card.first.flattenToString()} lista ${card.second.flattenToString()}" else "tarjeta: sin lista desplazable (deslizo como antes)")
         }
@@ -313,7 +317,64 @@ class SkipAdsService : AccessibilityService() {
     }
 
     /** Card = the direct child of the vertical list that holds the ad label; second = the list. */
+    /** Set when the label is a header whose post body is not in the list yet: wait for the next scan. */
+    private var cardPending = false
+
+    private fun nodeHeight(n: AccessibilityNodeInfo): Int {
+        val r = Rect()
+        n.getBoundsInScreen(r)
+        return r.height()
+    }
+
+    private fun hasText(root: AccessibilityNodeInfo, re: Regex): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 60) {
+            val n = queue.removeFirst()
+            seen++
+            val t = n.text?.toString()?.trim().orEmpty()
+            val d = n.contentDescription?.toString()?.trim().orEmpty()
+            if ((t.isNotEmpty() && re.containsMatchIn(t)) || (d.isNotEmpty() && re.containsMatchIn(d))) return true
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return false
+    }
+
+    /**
+     * Instagram and Facebook split one post into several list items (header, media, action row,
+     * caption). The ad is the union of those items, so the cover and the scroll distance use it.
+     * Returns null when only the header is in the list and its body has not been laid out yet.
+     */
+    private fun adExtent(list: AccessibilityNodeInfo, item: AccessibilityNodeInfo, scroller: Rect): Rect? {
+        val items = ArrayList<AccessibilityNodeInfo>()
+        for (i in 0 until list.childCount) list.getChild(i)?.let { items.add(it) }
+        val idx = items.indexOfFirst { it == item }
+        val own = Rect()
+        item.getBoundsInScreen(own)
+        if (idx < 0) return own
+        val small = scroller.height() * 0.30f
+        var start = idx
+        var end = idx
+        while (start > 0 && nodeHeight(items[start - 1]) < small && hasText(items[start - 1], AD_LABEL_RE)) start--
+        if (nodeHeight(item) < small && start == idx) {
+            // Header only: the next item is its media. No next item means it is not laid out yet.
+            if (idx + 1 >= items.size) return null
+            if (nodeHeight(items[idx + 1]) >= small || hasText(items[idx + 1], AD_LABEL_RE)) end = idx + 1
+        }
+        var i = end + 1
+        var tail = 0
+        while (i < items.size && tail < 4) {
+            val s = items[i]
+            if (hasText(s, AD_LABEL_RE) || hasText(s, POST_FOOTER_RE)) { end = i; tail++; i++ } else break
+        }
+        val top = Rect().also { items[start].getBoundsInScreen(it) }
+        val bottom = Rect().also { items[end].getBoundsInScreen(it) }
+        return Rect(own.left, top.top, own.right, bottom.bottom)
+    }
+
     private fun findAdCard(label: AccessibilityNodeInfo): Pair<Rect, Rect>? {
+        cardPending = false
         val m = resources.displayMetrics
         var child = label
         var parent = label.parent
@@ -323,8 +384,11 @@ class SkipAdsService : AccessibilityService() {
                 val scroller = Rect()
                 parent.getBoundsInScreen(scroller)
                 if (scroller.height() >= m.heightPixels * 0.5f && scroller.width() >= m.widthPixels * 0.9f) {
-                    val card = Rect()
-                    child.getBoundsInScreen(card)
+                    val card = adExtent(parent, child, scroller)
+                    if (card == null) {
+                        cardPending = true
+                        return null
+                    }
                     if (card.height() >= 100 && card.intersect(scroller)) return card to scroller
                 }
             }
@@ -810,6 +874,12 @@ class SkipAdsService : AccessibilityService() {
         private const val TAG = "SkipAds.Service"
         private const val MAX_NODES_PER_SCAN = 2500
         private const val FOLD_MS = 300L
+        private val AD_LABEL_RE = Regex("^(publicidad|patrocinado|sponsored)\\b", RegexOption.IGNORE_CASE)
+        private val POST_FOOTER_RE = Regex(
+            "^(me gusta|like|comentar|comment|compartir|share|guardar|save|enviar|send|" +
+                "\\d[\\d.,\\s]*(me gusta|likes?|comentarios|comments?)|ver (todos|los)\\b.*)",
+            RegexOption.IGNORE_CASE
+        )
         private const val SCAN_BUDGET_NANOS = 150_000_000L
         private const val DEBUG_SCAN = false
     }
