@@ -439,6 +439,16 @@ class RuleRepository private constructor(context: Context) {
     }
 
     private fun loadSettings(): EngineSettings {
+        // One-time switch to the "scroll only + blur" mode; the user can change it afterwards.
+        if (!prefs.getBoolean(KEY_MODE_SCROLL_BLUR, false)) {
+            prefs.edit()
+                .putBoolean(KEY_CLOSE_SEQUENCE, false)
+                .putBoolean(KEY_AD_COVER, true)
+                .putString(KEY_AD_COVER_EFFECT, "blur")
+                .putBoolean(KEY_SCROLL_SWIPE, true)
+                .putBoolean(KEY_MODE_SCROLL_BLUR, true)
+                .apply()
+        }
         return EngineSettings(
             touchMode = TouchEngineMode.fromId(prefs.getString(KEY_TOUCH_MODE, TouchEngineMode.AUTO.id)),
             retryDelayMs = prefs.getLong(KEY_RETRY_DELAY, 80L),
@@ -446,10 +456,10 @@ class RuleRepository private constructor(context: Context) {
             cooldownMs = prefs.getLong(KEY_COOLDOWN, 600L),
             gestureDurationMs = prefs.getLong(KEY_GESTURE_DURATION, 70L),
             scrollSwipeEnabled = prefs.getBoolean(KEY_SCROLL_SWIPE, true),
-            closeSequenceEnabled = prefs.getBoolean(KEY_CLOSE_SEQUENCE, true),
+            closeSequenceEnabled = prefs.getBoolean(KEY_CLOSE_SEQUENCE, false),
             closeLogOverlay = prefs.getBoolean(KEY_CLOSE_LOG_OVERLAY, false),
-            adCoverEnabled = prefs.getBoolean(KEY_AD_COVER, false),
-            adCoverEffect = prefs.getString(KEY_AD_COVER_EFFECT, "fold") ?: "fold"
+            adCoverEnabled = prefs.getBoolean(KEY_AD_COVER, true),
+            adCoverEffect = prefs.getString(KEY_AD_COVER_EFFECT, "blur") ?: "blur"
         )
     }
 
@@ -542,6 +552,7 @@ class RuleRepository private constructor(context: Context) {
         private const val KEY_CLOSE_LOG_OVERLAY = "close_log_overlay_v1"
         private const val KEY_AD_COVER = "ad_cover_v1"
         private const val KEY_AD_COVER_EFFECT = "ad_cover_effect_v1"
+        private const val KEY_MODE_SCROLL_BLUR = "mode_scroll_blur_v1"
         private const val KEY_TOTAL_SKIPS = "total_skips_v2"
         private const val KEY_LOGS_JSON = "logs_json_v2"
         private const val KEY_LAST_SOURCE = "last_source_v2"

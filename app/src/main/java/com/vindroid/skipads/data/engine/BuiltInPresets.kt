@@ -35,6 +35,7 @@ object BuiltInPresets {
             keywords = listOf("Publicidad", "Patrocinado", "Sponsored", "Promoción"),
             regexPatterns = listOf(
                 """^(publicidad|patrocinado|sponsored)$""",
+                """^(.{1,80}[,.]\s*)?(publicidad|patrocinado|sponsored)\s*[•·].{0,60}$""",
                 """^reel\s+de\s+.{1,60}\s+(publicidad|patrocinado|sponsored)\s*$""",
                 """^publicación\s+sugerida$"""
             ),
@@ -49,6 +50,7 @@ object BuiltInPresets {
             keywords = listOf("Publicidad", "Patrocinado", "Sponsored", "Ocultar anuncio", "Hide ad"),
             regexPatterns = listOf(
                 """^(publicidad|patrocinado|sponsored)$""",
+                """^(.{1,80}[,.]\s*)?(publicidad|patrocinado|sponsored)\s*[•·].{0,60}$""",
                 """^reel\s+de\s+.{1,60}\s+(publicidad|patrocinado|sponsored)\s*$""",
                 """^(sugerencia\s+para\s+ti|suggested\s+for\s+you)$"""
             ),
