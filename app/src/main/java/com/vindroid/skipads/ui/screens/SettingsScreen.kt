@@ -2,6 +2,8 @@ package com.vindroid.skipads.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -223,6 +225,35 @@ fun SettingsScreen(
                                 checkedTrackColor = EmeraldPulse
                             )
                         )
+                    }
+
+                    if (settings.adCoverEnabled) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            listOf(
+                                "fold" to "Plegar hacia arriba",
+                                "blur" to "Difuminar (blur)",
+                                "shimmer" to "Esqueleto de carga (shimmer)",
+                                "fade" to "Respiración suave",
+                                "solid" to "Bloque liso"
+                            ).forEach { (id, name) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onUpdateSettings { it.copy(adCoverEffect = id) } },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = settings.adCoverEffect == id,
+                                        onClick = { onUpdateSettings { it.copy(adCoverEffect = id) } }
+                                    )
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(

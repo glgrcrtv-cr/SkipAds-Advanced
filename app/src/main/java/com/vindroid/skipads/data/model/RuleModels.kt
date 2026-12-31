@@ -119,5 +119,6 @@ data class EngineSettings(
     val scrollSwipeEnabled: Boolean = true,
     val closeSequenceEnabled: Boolean = true,
     val closeLogOverlay: Boolean = false,
-    val adCoverEnabled: Boolean = false
+    val adCoverEnabled: Boolean = false,
+    val adCoverEffect: String = "fold"
 )

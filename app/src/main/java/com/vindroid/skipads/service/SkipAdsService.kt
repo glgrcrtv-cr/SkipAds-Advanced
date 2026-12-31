@@ -276,11 +276,11 @@ class SkipAdsService : AccessibilityService() {
         if (settings.adCoverEnabled && card != null) {
             val (color, snapshot) = captureAd(card.first, pkgName)
             withContext(Dispatchers.Main) {
-                cover.show(card.first, color, snapshot)
-                if (snapshot != null) cover.fold(FOLD_MS)
+                cover.show(card.first, color, snapshot, settings.adCoverEffect)
+                if (snapshot != null && settings.adCoverEffect == "fold") cover.fold(FOLD_MS)
             }
             covered = true
-            CloseLog.add("cubierta #${Integer.toHexString(color)} snapshot=${snapshot != null}")
+            CloseLog.add("cubierta ${settings.adCoverEffect} #${Integer.toHexString(color)} snapshot=${snapshot != null}")
         }
         var coverHandled = false
         try {
