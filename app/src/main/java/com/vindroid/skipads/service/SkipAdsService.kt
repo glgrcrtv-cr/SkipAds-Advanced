@@ -28,6 +28,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import com.vindroid.skipads.Constants
 import com.vindroid.skipads.data.engine.AdCloseSequence
+import com.vindroid.skipads.data.engine.AdExtent
 import com.vindroid.skipads.data.engine.AdMemory
 import com.vindroid.skipads.data.engine.CloseLog
 import com.vindroid.skipads.data.engine.RuleRepository
@@ -382,47 +383,51 @@ class SkipAdsService : AccessibilityService() {
     }
 
     /**
-     * Instagram and Facebook split one post into several list items (header, media, action row,
-     * caption). The ad is the union of those items, so the cover and the scroll distance use it.
-     * Returns null when only the header is in the list and its body has not been laid out yet.
+     * Builds the whole-post span for a list item (see [AdExtent]). Null when only the header is in
+     * the list and nothing is remembered about the advertiser yet.
      */
     private fun adExtent(list: AccessibilityNodeInfo, item: AccessibilityNodeInfo, scroller: Rect): Rect? {
-        val items = ArrayList<AccessibilityNodeInfo>()
-        for (i in 0 until list.childCount) list.getChild(i)?.let { items.add(it) }
-        val idx = items.indexOfFirst { it == item }
+        val nodes = ArrayList<AccessibilityNodeInfo>()
+        for (i in 0 until list.childCount) list.getChild(i)?.let { nodes.add(it) }
+        val idx = nodes.indexOfFirst { it == item }
         val own = Rect()
         item.getBoundsInScreen(own)
         if (idx < 0) return own
-        val small = scroller.height() * 0.30f
-        var start = idx
-        var end = idx
-        while (start > 0 && nodeHeight(items[start - 1]) < small && hasText(items[start - 1], AD_LABEL_RE)) start--
-        if (nodeHeight(item) < small && start == idx) {
-            // Header only: the next item is its media. No next item means it is not laid out yet.
-            if (idx + 1 >= items.size) {
-                val pkg = item.packageName?.toString().orEmpty()
-                val adv = advertiserOf(item)
-                val known = AdMemory.get(AdMemory.key(pkg, adv))
-                if (known == null || known.fullHeight <= 0) return null
-                CloseLog.add("memoria: '$adv' conocido (${known.hits} cierres), altura ${known.fullHeight}px")
-                lastAdvertiser = adv
-                lastFullHeight = known.fullHeight
-                return Rect(own.left, own.top, own.right, own.top + known.fullHeight)
+        val window = (idx - 1)..(idx + 1 + 5)
+        val items = nodes.mapIndexed { i, n ->
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (i !in window) {
+                AdExtent.Item(r.top, r.bottom)
+            } else {
+                val media = hasText(n, AD_MEDIA_RE)
+                AdExtent.Item(
+                    r.top, r.bottom,
+                    header = !media && hasText(n, AD_LABEL_RE),
+                    media = media,
+                    footer = hasText(n, POST_FOOTER_RE)
+                )
             }
-            if (nodeHeight(items[idx + 1]) >= small || hasText(items[idx + 1], AD_LABEL_RE)) end = idx + 1
         }
-        var i = end + 1
-        var tail = 0
-        while (i < items.size && tail < 4) {
-            val s = items[i]
-            if (hasText(s, AD_LABEL_RE) || hasText(s, POST_FOOTER_RE)) { end = i; tail++; i++ } else break
+        val pkg = item.packageName?.toString().orEmpty()
+        return when (val out = AdExtent.compute(items, idx, scroller.height(), rememberedFor(pkg, item))) {
+            is AdExtent.Outcome.Pending -> null
+            is AdExtent.Outcome.Remembered -> {
+                lastAdvertiser = advertiserOf(item)
+                lastFullHeight = out.bottom - out.top
+                CloseLog.add("memoria: '$lastAdvertiser' conocido, altura ${lastFullHeight}px")
+                Rect(own.left, out.top, own.right, out.bottom)
+            }
+            is AdExtent.Outcome.Found -> {
+                lastAdvertiser = advertiserOf(nodes[out.start]).ifEmpty { advertiserOf(item) }
+                lastFullHeight = out.bottom - out.top
+                Rect(own.left, out.top, own.right, out.bottom)
+            }
         }
-        val top = Rect().also { items[start].getBoundsInScreen(it) }
-        val bottom = Rect().also { items[end].getBoundsInScreen(it) }
-        lastAdvertiser = advertiserOf(items[start]).ifEmpty { advertiserOf(item) }
-        lastFullHeight = bottom.bottom - top.top
-        return Rect(own.left, top.top, own.right, bottom.bottom)
     }
+
+    private fun rememberedFor(pkg: String, item: AccessibilityNodeInfo): Int =
+        AdMemory.get(AdMemory.key(pkg, advertiserOf(item)))?.fullHeight ?: 0
 
     private fun findAdCard(label: AccessibilityNodeInfo): Pair<Rect, Rect>? {
         cardPending = false
@@ -934,6 +939,7 @@ class SkipAdsService : AccessibilityService() {
             "^(seguir|follow|siguiendo|following|más opciones|more options|menú.*|menu.*|me gusta|like)$",
             RegexOption.IGNORE_CASE
         )
+        private val AD_MEDIA_RE = Regex("^publicidad\\s+(foto|video|vídeo|reel|carrusel|photo)\\b", RegexOption.IGNORE_CASE)
         private val AD_LABEL_RE = Regex("^(publicidad|patrocinado|sponsored)\\b", RegexOption.IGNORE_CASE)
         private val POST_FOOTER_RE = Regex(
             "^(me gusta|like|comentar|comment|compartir|share|guardar|save|enviar|send|" +
