@@ -6,10 +6,13 @@ import android.view.MotionEvent
  * The timing of one synthetic drag, shared by the Shizuku injector and the emulator lab so the
  * lab measures exactly what runs on the phone.
  *
- * With [holdMs] >= 0 the finger rests on the end point before lifting, which leaves the list with
- * no release velocity. With a negative value it lifts at once (a fling).
+ * With [holdMs] >= 0 the finger rests on the end point before lifting, sending stationary MOVE
+ * events the whole time. A silent pause does not work: the velocity is computed from the last
+ * MOVE samples and the UP event is ignored, so the list still flings. Negative lifts at once.
  */
 object SwipePlayer {
+    private const val HOLD_SAMPLE_MS = 10L
+
     fun play(
         startX: Float,
         startY: Float,
@@ -28,8 +31,11 @@ object SwipePlayer {
             val p = step.toFloat() / steps
             inject(MotionEvent.ACTION_MOVE, startX + (endX - startX) * p, startY + (endY - startY) * p)
         }
-        if (holdMs >= 0L) {
-            sleep(holdMs)
+        var held = 0L
+        while (held < holdMs) {
+            sleep(HOLD_SAMPLE_MS)
+            held += HOLD_SAMPLE_MS
+            inject(MotionEvent.ACTION_MOVE, endX, endY)
         }
         return inject(MotionEvent.ACTION_UP, endX, endY)
     }

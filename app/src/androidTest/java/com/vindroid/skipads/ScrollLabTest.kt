@@ -59,9 +59,12 @@ class ScrollLabTest {
                 bottom = loc[1] + it.list.height - 60f
                 slop = ViewConfiguration.get(it).scaledTouchSlop
             }
-            for (hold in listOf(-1L, 0L, 10L, 30L, 50L, 80L, 120L)) {
+            for (hold in listOf(30L, 60L, 100L, 120L, 160L)) {
                 for (duration in listOf(60L, 120L, 250L)) {
-                    for (distance in listOf(150, 450, 900)) {
+                    for (distance in listOf(150, 450, 900, 1100)) {
+                        // Back to the middle of the list so no run hits an end.
+                        s.onActivity { it.list.stopScroll(); it.list.scrollToPosition(200) }
+                        settle(s)
                         var before = 0
                         s.onActivity { before = it.scrolled }
                         swipe(x, bottom, bottom - distance - slop, duration, hold)
@@ -91,6 +94,8 @@ class ScrollLabTest {
             for (hold in listOf(-1L, 30L, 80L)) {
                 for (duration in listOf(70L, 150L, 250L)) {
                     for (fraction in listOf(0.52f, 0.68f)) {
+                        s.onActivity { it.list.stopScroll(); it.list.scrollToPosition(200) }
+                        settle(s)
                         var before = 0
                         s.onActivity { before = it.scrolled }
                         swipe(x, top + h * 0.84f, top + h * (0.84f - fraction), duration, hold)
