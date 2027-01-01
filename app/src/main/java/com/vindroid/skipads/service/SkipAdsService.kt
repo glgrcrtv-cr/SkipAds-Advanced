@@ -32,6 +32,7 @@ import com.vindroid.skipads.data.engine.AdExtent
 import com.vindroid.skipads.data.engine.AdMemory
 import com.vindroid.skipads.data.engine.CloseLog
 import com.vindroid.skipads.data.engine.RuleRepository
+import com.vindroid.skipads.data.engine.ScrollTuner
 import com.vindroid.skipads.data.model.SkipAction
 import com.vindroid.skipads.data.model.TouchEngineMode
 import com.vindroid.skipads.data.shizuku.ShizukuController
@@ -273,9 +274,11 @@ class SkipAdsService : AccessibilityService() {
         val isAdAction = action == SkipAction.CLOSE_AD || action == SkipAction.SCROLL_NEXT
         lastAdvertiser = ""
         lastFullHeight = 0
+        lastNextItem = null
         val card = if (isAdAction) findAdCard(label) else null
         val advertiser = lastAdvertiser
         val fullHeight = lastFullHeight
+        val nextItem = lastNextItem
         if (isAdAction && card == null && cardPending) {
             CloseLog.add("esperando el cuerpo del anuncio")
             return null to action
@@ -286,7 +289,9 @@ class SkipAdsService : AccessibilityService() {
 
         var covered = false
         if (settings.adCoverEnabled && card != null) {
+            val tCap = SystemClock.uptimeMillis()
             val (color, snapshot) = captureAd(card.first, pkgName)
+            CloseLog.add("tiempo: captura ${SystemClock.uptimeMillis() - tCap}ms, desde detección ${SystemClock.uptimeMillis() - t0}ms")
             withContext(Dispatchers.Main) {
                 cover.show(card.first, color, snapshot, settings.adCoverEffect)
                 if (snapshot != null && settings.adCoverEffect == "fold") cover.fold(FOLD_MS)
@@ -317,7 +322,7 @@ class SkipAdsService : AccessibilityService() {
             val fallback = if (action == SkipAction.CLOSE_AD) SkipAction.SCROLL_NEXT else action
             if (settings.closeSequenceEnabled) CloseLog.add("respaldo: $fallback")
             if (fallback == SkipAction.SCROLL_NEXT && card != null) {
-                val exact = scrollPastAd(card, covered)
+                val exact = scrollPastAd(card, covered, pkgName, nextItem, t0)
                 if (exact != null) {
                     coverHandled = true
                     if (advertiser.isNotEmpty()) {
@@ -360,6 +365,7 @@ class SkipAdsService : AccessibilityService() {
 
     private var lastAdvertiser = ""
     private var lastFullHeight = 0
+    private var lastNextItem: AccessibilityNodeInfo? = null
 
     /** Name of the account behind an ad, read from the first plain text of its header or media label. */
     private fun advertiserOf(root: AccessibilityNodeInfo): String {
@@ -419,6 +425,7 @@ class SkipAdsService : AccessibilityService() {
                 Rect(own.left, out.top, own.right, out.bottom)
             }
             is AdExtent.Outcome.Found -> {
+                lastNextItem = nodes.getOrNull(out.end + 1)
                 lastAdvertiser = advertiserOf(nodes[out.start]).ifEmpty { advertiserOf(item) }
                 lastFullHeight = out.bottom - out.top
                 Rect(own.left, out.top, own.right, out.bottom)
@@ -455,11 +462,46 @@ class SkipAdsService : AccessibilityService() {
         return null
     }
 
+    private val tunerProfiles = java.util.concurrent.ConcurrentHashMap<String, ScrollTuner.Profile>()
+    private val tunerPrefs by lazy { getSharedPreferences("skipads_tuner", MODE_PRIVATE) }
+
+    private fun tunerProfile(pkg: String): ScrollTuner.Profile =
+        tunerProfiles.getOrPut(pkg) { ScrollTuner.Profile.decode(tunerPrefs.getString(pkg, null)) ?: ScrollTuner.Profile() }
+
+    /** Reads where the item after the ad landed and feeds the error back into the gesture profile. */
+    private suspend fun measurePrecision(
+        pkg: String,
+        next: AccessibilityNodeInfo?,
+        listTop: Int,
+        used: ScrollTuner.Profile
+    ) {
+        if (next == null) return
+        delay(160L)
+        val error = runCatching {
+            if (!next.refresh()) return@runCatching null
+            val r = Rect()
+            next.getBoundsInScreen(r)
+            r.top - listTop
+        }.getOrNull() ?: return
+        if (kotlin.math.abs(error) > 900) return
+        val updated = ScrollTuner.update(tunerProfile(pkg), error)
+        tunerProfiles[pkg] = updated
+        tunerPrefs.edit().putString(pkg, updated.encode()).apply()
+        val verdict = if (kotlin.math.abs(error) <= ScrollTuner.TOLERANCE_PX) "ok" else if (error > 0) "corto" else "largo"
+        CloseLog.add("precisión: error=${error}px ($verdict) -> dur/100px=${updated.msPer100px} min=${updated.minDurationMs}ms hold=${updated.holdMs}ms sesgo=${updated.biasPx}px corridas=${updated.runs}")
+    }
+
     /**
      * Scrolls exactly the height of this ad (list top reaches the ad's bottom edge), holding still
      * before lifting so the list does not fling past it. Full-page cards (Reels) use a normal swipe.
      */
-    private suspend fun scrollPastAd(card: Pair<Rect, Rect>, covered: Boolean): String? {
+    private suspend fun scrollPastAd(
+        card: Pair<Rect, Rect>,
+        covered: Boolean,
+        pkgName: String,
+        nextItem: AccessibilityNodeInfo?,
+        t0: Long
+    ): String? {
         val settings = repository.settings.value
         if (!settings.scrollSwipeEnabled) return null
         val (adRect, scroller) = card
@@ -469,6 +511,7 @@ class SkipAdsService : AccessibilityService() {
         val endY: Float
         val duration: Long
         val hold: Long
+        val profile = tunerProfile(pkgName)
         if (pager) {
             startY = scroller.top + scroller.height() * 0.76f
             endY = scroller.top + scroller.height() * 0.24f
@@ -478,21 +521,26 @@ class SkipAdsService : AccessibilityService() {
             val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
             val margin = 24f
             // The first `slop` pixels of a drag do not scroll the list, so they are added on top.
-            var distance = (adRect.bottom - scroller.top + 6).toFloat().coerceIn(120f, scroller.height() * 0.85f)
+            var distance = (adRect.bottom - scroller.top + 6 + profile.biasPx).toFloat()
+                .coerceIn(40f, scroller.height() * 0.85f)
             val start = (scroller.top + distance + slop + margin).coerceAtMost(scroller.bottom - margin)
             distance = (start - slop - (scroller.top + margin)).coerceAtMost(distance)
             startY = start
             endY = start - distance - slop
-            duration = (distance / 2.5f).toLong().coerceIn(120L, 380L)
-            hold = 60L
-            CloseLog.add("scroll exacto dy=${distance.toInt()}px dur=${duration}ms")
+            duration = ScrollTuner.duration(profile, distance)
+            hold = profile.holdMs.toLong()
+            CloseLog.add("scroll exacto dy=${distance.toInt()}px dur=${duration}ms hold=${hold}ms sesgo=${profile.biasPx}px")
         }
         val travelled = startY - endY
         if (covered) withContext(Dispatchers.Main) { cover.slideUpAndHide(if (pager) 0f else travelled, duration) }
 
         val preferShizuku = settings.touchMode == TouchEngineMode.SHIZUKU ||
             (settings.touchMode == TouchEngineMode.AUTO && ShizukuController.isReady())
+        val tGesture = SystemClock.uptimeMillis()
+        CloseLog.add("tiempo: gesto empieza a +${tGesture - t0}ms de la detección")
         if (preferShizuku && ShizukuController.injectSwipe(x, startY, x, endY, duration, 10, hold)) {
+            CloseLog.add("tiempo: gesto duró ${SystemClock.uptimeMillis() - tGesture}ms, total ${SystemClock.uptimeMillis() - t0}ms")
+            if (!pager) serviceScope.launch { measurePrecision(pkgName, nextItem, scroller.top, profile) }
             return "Shizuku Binder (scroll exacto)"
         }
         if (settings.touchMode != TouchEngineMode.SHIZUKU && dispatchSwipeGesture(x, startY, x, endY, duration + 60L)) {
@@ -522,7 +570,7 @@ class SkipAdsService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < 30) return fallback to null
         val m = resources.displayMetrics
         if (card.height() >= m.heightPixels * 0.9f) return 0xFF000000.toInt() to null // full-page Reel
-        return withTimeoutOrNull(250L) {
+        return withTimeoutOrNull(150L) {
             suspendCancellableCoroutine<Pair<Int, Bitmap?>> { cont ->
                 try {
                     takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
@@ -930,7 +978,7 @@ class SkipAdsService : AccessibilityService() {
         private const val TAG = "SkipAds.Service"
         private const val MAX_NODES_PER_SCAN = 2500
         private const val FOLD_MS = 300L
-        private const val COVER_LEAD_MS = 140L
+        private const val COVER_LEAD_MS = 16L
         private val MEDIA_DESC_RE = Regex(
             "^publicidad\\s+(?:foto|video|vídeo|reel|carrusel|photo)\\s+de\\s+(.+?)(?:,|$)",
             RegexOption.IGNORE_CASE

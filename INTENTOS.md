@@ -1,0 +1,13 @@
+# Registro de intentos: velocidad y precisión del salto de anuncio
+
+Criterio de éxito: `tiempo: gesto empieza` cerca de 20 ms, `scroll exacto` con dur cercano a 30-60 ms y `precisión: error` dentro de 20 px.
+Espacio variado: pausa antes del gesto, captura, duración por 100 px, pausa antes de soltar, sesgo de distancia.
+
+| # | Variante probada | Resultado / evidencia | Causa del fallo | Descartada o pendiente |
+|---|---|---|---|---|
+| 1 | Duración distancia/2.5 (120-380 ms), pausa 60 ms, sin medir | Log 2026-12-31: scroll sin error medido; total ~450 ms | Sin medición no se sabe si hay sobrepaso | Reemplazada por 5 |
+| 2 | Pausa de 140 ms antes del gesto para ver el difuminado | Añade 140 ms a cada salto | Pausa fija, no hace falta tanto | Reemplazada por 3 |
+| 3 | Pausa de 16 ms (un cuadro) antes del gesto | build-22, pendiente de log | - | Pendiente |
+| 4 | Captura con límite de 250 ms | Captura típica 70-85 ms | Límite demasiado holgado | Límite bajado a 150 ms (build-22) |
+| 5 | Perfil que se ajusta solo por app (ScrollTuner): empieza en 24 ms/100 px, mín 60 ms, pausa 30 ms; acelera tras 2 aciertos y frena tras un fallo | build-22, pendiente de log | - | Pendiente |
+| 6 | Distancia mínima 120 px | Anuncios más bajos que eso se pasaban | Piso fijo | Bajado a 40 px (build-22) |

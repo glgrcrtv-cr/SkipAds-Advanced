@@ -175,7 +175,7 @@ object ShizukuController {
         if (startX < 0f || startY < 0f || endX < 0f || endY < 0f) return false
 
         val safeSteps = steps.coerceIn(3, 16)
-        val safeDuration = durationMs.coerceIn(60L, 350L)
+        val safeDuration = durationMs.coerceIn(30L, 350L)
         val stepDelay = (safeDuration / safeSteps).coerceAtLeast(1L)
         return runCatching {
             val (manager, method) = resolveInputManager() ?: return false
