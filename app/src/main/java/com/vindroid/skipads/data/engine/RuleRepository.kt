@@ -552,7 +552,7 @@ class RuleRepository private constructor(context: Context) {
         private const val KEY_CLOSE_LOG_OVERLAY = "close_log_overlay_v1"
         private const val KEY_AD_COVER = "ad_cover_v1"
         private const val KEY_AD_COVER_EFFECT = "ad_cover_effect_v1"
-        private const val KEY_MODE_SCROLL_BLUR = "mode_scroll_blur_v1"
+        private const val KEY_MODE_SCROLL_BLUR = "mode_scroll_blur_v2"
         private const val KEY_TOTAL_SKIPS = "total_skips_v2"
         private const val KEY_LOGS_JSON = "logs_json_v2"
         private const val KEY_LAST_SOURCE = "last_source_v2"

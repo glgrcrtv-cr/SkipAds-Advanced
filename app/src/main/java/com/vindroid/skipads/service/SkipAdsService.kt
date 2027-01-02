@@ -287,6 +287,8 @@ class SkipAdsService : AccessibilityService() {
             CloseLog.add(if (card != null) "tarjeta ${card.first.flattenToString()} lista ${card.second.flattenToString()}" else "tarjeta: sin lista desplazable (deslizo como antes)")
         }
 
+        if (isAdAction && pkgName == YOUTUBE) logAncestors(label)
+
         var covered = false
         if (settings.adCoverEnabled && card != null) {
             val tCap = SystemClock.uptimeMillis()
@@ -303,7 +305,8 @@ class SkipAdsService : AccessibilityService() {
         }
         var coverHandled = false
         try {
-            if (isAdAction && settings.closeSequenceEnabled) {
+            // Never in YouTube: "Más opciones" opens "Mi centro de anuncios", which stays open and blocks the feed.
+            if (isAdAction && settings.closeSequenceEnabled && pkgName != YOUTUBE) {
                 val taps = runCloseSequence(label, pkgName)
                 if (taps < 0) return null to action
                 if (taps > 0) {
@@ -437,6 +440,19 @@ class SkipAdsService : AccessibilityService() {
     private fun rememberedFor(pkg: String, item: AccessibilityNodeInfo): Int =
         AdMemory.get(AdMemory.key(pkg, advertiserOf(item)))?.fullHeight ?: 0
 
+    /** Structure around the label, to calibrate YouTube from a real log. */
+    private fun logAncestors(label: AccessibilityNodeInfo) {
+        var node: AccessibilityNodeInfo? = label
+        var i = 0
+        while (node != null && i < 10) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            CloseLog.add("arbol $i ${node.className?.toString()?.substringAfterLast('.')} ${r.flattenToString()} s=${node.isScrollable} lista=${node.collectionInfo != null} hijos=${node.childCount}")
+            node = node.parent
+            i++
+        }
+    }
+
     private fun findAdCard(label: AccessibilityNodeInfo): Pair<Rect, Rect>? {
         cardPending = false
         val m = resources.displayMetrics
@@ -444,7 +460,10 @@ class SkipAdsService : AccessibilityService() {
         var parent = label.parent
         var depth = 0
         while (parent != null && depth < 25) {
-            if (parent.isScrollable) {
+            // YouTube's inner feed is not always flagged scrollable; without it the "card" would be the whole list.
+            val youtubeList = label.packageName?.toString() == YOUTUBE &&
+                (parent.className?.contains("RecyclerView") == true || parent.collectionInfo != null)
+            if (parent.isScrollable || youtubeList) {
                 val scroller = Rect()
                 parent.getBoundsInScreen(scroller)
                 if (scroller.height() >= m.heightPixels * 0.5f && scroller.width() >= m.widthPixels * 0.9f) {
@@ -454,6 +473,16 @@ class SkipAdsService : AccessibilityService() {
                         return null
                     }
                     if (card.height() >= 100 && card.intersect(scroller)) {
+                        if (label.packageName?.toString() == YOUTUBE) {
+                            val l = Rect()
+                            label.getBoundsInScreen(l)
+                            val bottom = AdExtent.footerAdBottom(card.top, card.bottom, l.top, l.bottom, m.heightPixels)
+                            if (bottom != null) {
+                                // A container, not one item: the ad ends just under its footer label.
+                                card.bottom = bottom
+                                scroller.top = card.top
+                            }
+                        }
                         lastScroller = parent
                         return card to scroller
                     }
@@ -481,7 +510,7 @@ class SkipAdsService : AccessibilityService() {
         val (adRect, scroller) = card
 
         // Full page (Reels): the list's own "scroll forward" moves one page and cannot fling.
-        if (adRect.height() >= scroller.height() * 0.9f &&
+        if (adRect.height() >= scroller.height() * 0.9f && lastScroller?.packageName?.toString() != YOUTUBE &&
             scrollerNode?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
         ) {
             if (covered) withContext(Dispatchers.Main) { cover.fadeOut() }
@@ -950,6 +979,7 @@ class SkipAdsService : AccessibilityService() {
         private const val MAX_NODES_PER_SCAN = 2500
         private const val FOLD_MS = 300L
         private const val COVER_LEAD_MS = 16L
+        private const val YOUTUBE = "com.google.android.youtube"
         private const val SCROLL_QUIET_MS = 700L
         private val MEDIA_DESC_RE = Regex(
             "^publicidad\\s+(?:foto|video|vídeo|reel|carrusel|photo)\\s+de\\s+(.+?)(?:,|$)",

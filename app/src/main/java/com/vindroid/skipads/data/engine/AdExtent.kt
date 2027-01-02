@@ -31,6 +31,17 @@ object AdExtent {
         object Pending : Outcome
     }
 
+    /**
+     * YouTube puts "Patrocinado" under the ad's picture. When the measured card is most of the screen and
+     * the label sits in its lower half, the card is the list itself: the ad ends just below the label
+     * (title row plus button). Null when the card already looks like a single item.
+     */
+    fun footerAdBottom(cardTop: Int, cardBottom: Int, labelTop: Int, labelBottom: Int, screenHeight: Int): Int? {
+        if (cardBottom - cardTop <= screenHeight * 0.7f) return null
+        if ((labelTop + labelBottom) / 2 <= (cardTop + cardBottom) / 2) return null
+        return minOf(cardBottom, labelBottom + (screenHeight * 0.11f).toInt())
+    }
+
     fun compute(items: List<Item>, idx: Int, listHeight: Int, rememberedHeight: Int = 0): Outcome {
         val own = items[idx]
         val small = listHeight * SMALL_FRACTION

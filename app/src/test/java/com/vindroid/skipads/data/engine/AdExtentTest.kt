@@ -15,6 +15,16 @@ class AdExtentTest {
     private fun caption(top: Int) = Item(top, top + 100, footer = true)
     private fun plainHeader(top: Int) = Item(top, top + 117)
 
+    @Test fun youtubeContainerCardEndsUnderTheFooterLabel() {
+        // Log: tarjeta 0 287 720 1600, "Patrocinado" at y 1329-1366, button down to 1490.
+        assertEquals(1536, AdExtent.footerAdBottom(287, 1600, 1329, 1366, 1552))
+    }
+
+    @Test fun singleItemCardIsNotTrimmed() {
+        assertEquals(null, AdExtent.footerAdBottom(287, 900, 800, 840, 1552))
+        assertEquals(null, AdExtent.footerAdBottom(48, 1501, 60, 100, 1552))
+    }
+
     @Test fun headerAtBottomWithoutBodyWaits() {
         // Log: tarjeta 0 1169 720 1305 with nothing after it.
         val r = AdExtent.compute(listOf(Item(1169, 1286, header = true)), 0, listHeight)

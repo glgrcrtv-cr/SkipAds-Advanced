@@ -39,6 +39,12 @@ jobs:
           cargo ndk -t arm64-v8a -P 29 -o ../app/src/main/jniLibs build --release --locked
           ls -l ../app/src/main/jniLibs/arm64-v8a/
 
+      - name: Reuse the same signing key across builds
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: debug-keystore-v1
+
       - name: Ensure debug.keystore is present
         run: |
           if [ -f "debug.keystore.base64" ]; then
