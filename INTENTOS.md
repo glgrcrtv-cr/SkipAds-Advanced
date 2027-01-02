@@ -11,3 +11,14 @@ Espacio variado: pausa antes del gesto, captura, duración por 100 px, pausa ant
 | 4 | Captura con límite de 250 ms | Captura típica 70-85 ms | Límite demasiado holgado | Límite bajado a 150 ms (build-22) |
 | 5 | Perfil que se ajusta solo por app (ScrollTuner): empieza en 24 ms/100 px, mín 60 ms, pausa 30 ms; acelera tras 2 aciertos y frena tras un fallo | build-22, pendiente de log | - | Pendiente |
 | 6 | Distancia mínima 120 px | Anuncios más bajos que eso se pasaban | Piso fijo | Bajado a 40 px (build-22) |
+
+## Laboratorio en emulador (Android 13, 720x1612)
+
+| # | Variante | Resultado / evidencia | Causa del fallo | Estado |
+|---|---|---|---|---|
+| 7 | Pausa sin eventos antes de soltar (0-80 ms), como build-22 | 900 px pedidos movieron hasta 15272 px | Android calcula la velocidad con los MOVE y no con la pausa: lanzamiento | Descartada |
+| 8 | Dedo quieto con MOVE cada 10 ms, 30 ms | error de -93 a +32 px | Pausa corta, queda velocidad | Descartada |
+| 9 | Igual, 60 ms | error hasta -3894 px (retrocede) | Velocidad estimada invertida | Descartada |
+| 10 | Igual, 100-160 ms | 100 y 120 ms: 0 a 14 px; 160 ms: hasta 56 px | - | Elegida: dur 60 ms, pausa 120 ms |
+| 11 | Arrastre con pausa en paginador (Reels) | muchas veces pages=0 | No hay velocidad para cambiar de página | Descartada; se usa ACTION_SCROLL_FORWARD |
+| 12 | Calibración automática (ScrollTuner, build-22) | Reducía la pausa al "acertar"; la medida recortada leía 0 px al pasarse | Medida errónea | Eliminada |

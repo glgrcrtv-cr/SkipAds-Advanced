@@ -6,15 +6,17 @@ import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.vindroid.skipads.data.engine.SwipePlayer
 import com.vindroid.skipads.lab.ScrollLabActivity
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Exhaustive sweep of gesture variants. Prints one line per variant with the measured overshoot. */
+/** Verifies the shipped scroll behaviour on a real Android list. INTENTOS.md has the earlier sweeps. */
 @RunWith(AndroidJUnit4::class)
 class ScrollLabTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -46,7 +48,19 @@ class ScrollLabTest {
     private fun intent(pager: Boolean) =
         Intent(instrumentation.targetContext, ScrollLabActivity::class.java).putExtra("pager", pager)
 
-    @Test fun sweepFeed() {
+    private fun position(s: ActivityScenario<ScrollLabActivity>): Int {
+        var v = 0
+        s.onActivity { v = it.scrolled }
+        return v
+    }
+
+    private fun reset(s: ActivityScenario<ScrollLabActivity>) {
+        s.onActivity { it.list.stopScroll(); it.list.scrollToPosition(200) }
+        settle(s)
+    }
+
+    /** The values the app ships with must move the feed by what was asked, every time. */
+    @Test fun exactScrollNeverOvershoots() {
         ActivityScenario.launch<ScrollLabActivity>(intent(false)).use { s ->
             SystemClock.sleep(1500)
             var x = 0f
@@ -59,53 +73,44 @@ class ScrollLabTest {
                 bottom = loc[1] + it.list.height - 60f
                 slop = ViewConfiguration.get(it).scaledTouchSlop
             }
-            for (hold in listOf(30L, 60L, 100L, 120L, 160L)) {
-                for (duration in listOf(60L, 120L, 250L)) {
-                    for (distance in listOf(150, 450, 900, 1100)) {
-                        // Back to the middle of the list so no run hits an end.
-                        s.onActivity { it.list.stopScroll(); it.list.scrollToPosition(200) }
-                        settle(s)
-                        var before = 0
-                        s.onActivity { before = it.scrolled }
-                        swipe(x, bottom, bottom - distance - slop, duration, hold)
-                        settle(s)
-                        var after = 0
-                        s.onActivity { after = it.scrolled }
-                        Log.i("SCROLLLAB", "feed hold=$hold dur=$duration dist=$distance moved=${after - before} extra=${after - before - distance}")
-                    }
+            val bad = ArrayList<String>()
+            repeat(5) {
+                for (distance in listOf(60, 150, 320, 450, 700, 900, 1100)) {
+                    reset(s)
+                    val before = position(s)
+                    swipe(x, bottom, bottom - distance - slop, SwipePlayer.EXACT_DURATION_MS, SwipePlayer.EXACT_HOLD_MS)
+                    settle(s)
+                    val extra = position(s) - before - distance
+                    Log.i("SCROLLLAB", "exact dist=$distance extra=$extra")
+                    if (kotlin.math.abs(extra) > 20) bad.add("dist=$distance extra=$extra")
                 }
+            }
+            assertTrue("overshoot: $bad", bad.isEmpty())
+        }
+    }
+
+    private fun scrollForward(pager: Boolean) {
+        ActivityScenario.launch<ScrollLabActivity>(intent(pager)).use { s ->
+            SystemClock.sleep(1500)
+            var h = 0
+            s.onActivity { h = it.list.height }
+            repeat(5) {
+                reset(s)
+                val before = position(s)
+                var ok = false
+                s.onActivity {
+                    ok = it.list.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null)
+                }
+                SystemClock.sleep(300)
+                settle(s)
+                val pages = (position(s) - before) / h.toFloat()
+                Log.i("SCROLLLAB", "forward pager=$pager ok=$ok pages=$pages")
+                assertTrue("pages=$pages", ok && pages > 0.9f && pages < 1.1f)
             }
         }
     }
 
-    @Test fun sweepPager() {
-        ActivityScenario.launch<ScrollLabActivity>(intent(true)).use { s ->
-            SystemClock.sleep(1500)
-            var x = 0f
-            var top = 0f
-            var h = 0
-            s.onActivity {
-                val loc = IntArray(2)
-                it.list.getLocationOnScreen(loc)
-                x = loc[0] + it.list.width / 2f
-                top = loc[1].toFloat()
-                h = it.list.height
-            }
-            for (hold in listOf(-1L, 30L, 80L)) {
-                for (duration in listOf(70L, 150L, 250L)) {
-                    for (fraction in listOf(0.52f, 0.68f)) {
-                        s.onActivity { it.list.stopScroll(); it.list.scrollToPosition(200) }
-                        settle(s)
-                        var before = 0
-                        s.onActivity { before = it.scrolled }
-                        swipe(x, top + h * 0.84f, top + h * (0.84f - fraction), duration, hold)
-                        settle(s)
-                        var after = 0
-                        s.onActivity { after = it.scrolled }
-                        Log.i("SCROLLLAB", "pager hold=$hold dur=$duration frac=$fraction pages=${(after - before) / h.toFloat()}")
-                    }
-                }
-            }
-        }
-    }
+    @Test fun scrollForwardMovesOnePageInReels() = scrollForward(true)
+
+    @Test fun scrollForwardMovesOneScreenInFeed() = scrollForward(false)
 }

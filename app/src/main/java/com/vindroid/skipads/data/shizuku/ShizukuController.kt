@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
+import com.vindroid.skipads.data.engine.SwipePlayer
 import com.vindroid.skipads.data.model.ShizukuState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -176,44 +177,20 @@ object ShizukuController {
 
         val safeSteps = steps.coerceIn(3, 16)
         val safeDuration = durationMs.coerceIn(30L, 350L)
-        val stepDelay = (safeDuration / safeSteps).coerceAtLeast(1L)
         return runCatching {
             val (manager, method) = resolveInputManager() ?: return false
-
-            // Events carry real timestamps and are paced like `input swipe` does. Injecting the whole
-            // gesture in one burst with future timestamps gives the pager a zero-duration drag that
-            // many apps (Reels ViewPager) ignore instead of treating it as a fling.
-            fun inject(action: Int, x: Float, y: Float, downTime: Long): Boolean {
+            val downTime = SystemClock.uptimeMillis()
+            // Events carry real timestamps and are paced like `input swipe` does.
+            SwipePlayer.play(startX, startY, endX, endY, safeDuration, safeSteps, holdBeforeUpMs) { action, x, y ->
                 val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0).apply {
                     source = InputDevice.SOURCE_TOUCHSCREEN
                 }
-                return try {
+                try {
                     method.invoke(manager, event, INJECT_MODE_ASYNC) as? Boolean ?: false
                 } finally {
                     event.recycle()
                 }
             }
-
-            val downTime = SystemClock.uptimeMillis()
-            if (!inject(MotionEvent.ACTION_DOWN, startX, startY, downTime)) return false
-            for (step in 1 until safeSteps) {
-                Thread.sleep(stepDelay)
-                val progress = step.toFloat() / safeSteps.toFloat()
-                inject(
-                    MotionEvent.ACTION_MOVE,
-                    startX + (endX - startX) * progress,
-                    startY + (endY - startY) * progress,
-                    downTime
-                )
-            }
-            if (holdBeforeUpMs >= 0L) {
-                Thread.sleep(stepDelay)
-                inject(MotionEvent.ACTION_MOVE, endX, endY, downTime)
-                Thread.sleep(holdBeforeUpMs)
-            } else {
-                Thread.sleep(stepDelay)
-            }
-            inject(MotionEvent.ACTION_UP, endX, endY, downTime)
         }.onFailure {
             Log.w(TAG, "Shizuku swipe injection failed, falling back: ${it.message}")
         }.getOrDefault(false)
