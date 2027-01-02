@@ -74,22 +74,6 @@ class ScrollLabTest {
                 slop = ViewConfiguration.get(it).scaledTouchSlop
             }
             val bad = ArrayList<String>()
-            for ((duration, hold) in listOf(60L to 100L, 90L to 120L, 150L to 120L, 250L to 120L, 150L to 160L)) {
-                var worst = 0
-                var over = 0
-                repeat(5) {
-                    for (distance in listOf(60, 150, 320, 450, 700, 900, 1100)) {
-                        reset(s)
-                        val before = position(s)
-                        swipe(x, bottom, bottom - distance - slop, duration, hold)
-                        settle(s)
-                        val extra = position(s) - before - distance
-                        if (kotlin.math.abs(extra) > kotlin.math.abs(worst)) worst = extra
-                        if (kotlin.math.abs(extra) > 20) over++
-                    }
-                }
-                Log.i("SCROLLLAB", "candidate dur=$duration hold=$hold worst=$worst over20=$over/35")
-            }
             repeat(5) {
                 for (distance in listOf(60, 150, 320, 450, 700, 900, 1100)) {
                     reset(s)

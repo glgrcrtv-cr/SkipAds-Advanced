@@ -13,8 +13,8 @@ import android.view.MotionEvent
 object SwipePlayer {
     private const val HOLD_SAMPLE_MS = 10L
 
-    /** Values measured in the scroll lab: 0 px error from 150 to 1100 px (see INTENTOS.md). */
-    const val EXACT_DURATION_MS = 60L
+    /** Measured in the scroll lab: 0 px error in 35 of 35 runs, 60 to 1100 px (see INTENTOS.md). */
+    const val EXACT_DURATION_MS = 250L
     const val EXACT_HOLD_MS = 120L
     const val EXACT_STEPS = 10
 

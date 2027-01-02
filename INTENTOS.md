@@ -19,6 +19,11 @@ Espacio variado: pausa antes del gesto, captura, duración por 100 px, pausa ant
 | 7 | Pausa sin eventos antes de soltar (0-80 ms), como build-22 | 900 px pedidos movieron hasta 15272 px | Android calcula la velocidad con los MOVE y no con la pausa: lanzamiento | Descartada |
 | 8 | Dedo quieto con MOVE cada 10 ms, 30 ms | error de -93 a +32 px | Pausa corta, queda velocidad | Descartada |
 | 9 | Igual, 60 ms | error hasta -3894 px (retrocede) | Velocidad estimada invertida | Descartada |
-| 10 | Igual, 100-160 ms | 100 y 120 ms: 0 a 14 px; 160 ms: hasta 56 px | - | Elegida: dur 60 ms, pausa 120 ms |
+| 10 | Igual, 100-160 ms | 100 y 120 ms: 0 a 14 px; 160 ms: hasta 56 px | - | Insuficiente al repetir (ver 13) |
 | 11 | Arrastre con pausa en paginador (Reels) | muchas veces pages=0 | No hay velocidad para cambiar de página | Descartada; se usa ACTION_SCROLL_FORWARD |
 | 12 | Calibración automática (ScrollTuner, build-22) | Reducía la pausa al "acertar"; la medida recortada leía 0 px al pasarse | Medida errónea | Eliminada |
+| 13 | dur 60 / pausa 100 ms, 35 corridas | peor 56 px, 12/35 fuera de margen | Arrastre demasiado rápido, queda velocidad a veces | Descartada |
+| 14 | dur 90 / pausa 120 ms | peor 56 px, 8/35 fuera | Igual | Descartada |
+| 15 | dur 150 / pausa 120 ms | peor 32 px, 3/35 fuera | Igual | Descartada |
+| 16 | dur 150 / pausa 160 ms | peor 30 px, 4/35 fuera | Más pausa no lo corrige | Descartada |
+| 17 | dur 250 / pausa 120 ms | peor 0 px, 0/35 fuera | - | Elegida |
